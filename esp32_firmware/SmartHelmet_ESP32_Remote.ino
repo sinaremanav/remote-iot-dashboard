@@ -110,7 +110,7 @@ void sendJson(const String& body, int code = 200) {
   server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   server.sendHeader("Access-Control-Allow-Headers", "*");
   server.sendHeader("Cache-Control", "no-store");
-  server.send(code, "application/json", body);
+  server.send(code, "application/json; charset=utf-8", body);
 }
 
 void sendText(const String& body, int code = 200) {
@@ -118,7 +118,7 @@ void sendText(const String& body, int code = 200) {
   server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   server.sendHeader("Access-Control-Allow-Headers", "*");
   server.sendHeader("Cache-Control", "no-store");
-  server.send(code, "text/plain", body);
+  server.send(code, "text/plain; charset=utf-8", body);
 }
 
 // ------------ ACTUATOR HARDWARE DRIVERS ------------
@@ -375,7 +375,7 @@ void applyDetection(bool helmet) {
 void handleRoot() {
   server.sendHeader("Access-Control-Allow-Origin", "*");
   server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-  server.send_P(200, "text/html", INDEX_HTML);
+  server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
 }
 
 void handleStatus() {
