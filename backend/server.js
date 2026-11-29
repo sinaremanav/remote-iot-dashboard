@@ -133,6 +133,22 @@ io.on('connection', (socket) => {
 
       if (error) throw error;
 
+      // Update in-memory state optimistically for instant UI feedback
+      if (command === 'OPEN_GATE') latestDeviceState.gate_state = 'OPEN';
+      if (command === 'CLOSE_GATE') latestDeviceState.gate_state = 'CLOSED';
+      if (command === 'HELMET_APPROVED' || (command === 'SET_HELMET_TEST' && payload?.helmet)) {
+        latestDeviceState.helmet_status = 'HELMET';
+      }
+      if (command === 'HELMET_DENIED' || (command === 'SET_HELMET_TEST' && payload?.helmet === false)) {
+        latestDeviceState.helmet_status = 'NO_HELMET';
+      }
+      if (command === 'RESET_HELMET') {
+        latestDeviceState.helmet_status = 'WAITING';
+      }
+      if (command === 'BUZZER_ON') latestDeviceState.buzzer_state = true;
+      if (command === 'BUZZER_OFF') latestDeviceState.buzzer_state = false;
+      io.emit('device_state_update', latestDeviceState);
+
       // Log system command event
       await supabase.from('system_logs').insert({
         device_id: DEVICE_ID,

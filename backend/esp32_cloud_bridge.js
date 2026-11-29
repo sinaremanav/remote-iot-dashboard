@@ -98,6 +98,8 @@ async function executeLocalCommand(command, cmdId) {
   else if (command === 'RED_OFF') endpoint = '/led/off';
   else if (command === 'GREEN_ON') endpoint = '/green/on';
   else if (command === 'GREEN_OFF') endpoint = '/green/off';
+  else if (command === 'HELMET_APPROVED') endpoint = '/api/detection?helmet=1';
+  else if (command === 'HELMET_DENIED') endpoint = '/api/detection?helmet=0';
 
   if (endpoint) {
     try {

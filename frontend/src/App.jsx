@@ -3,7 +3,8 @@ import {
   Activity, ShieldAlert, Wifi, WifiOff, Radio, Gauge, 
   DoorClosed, DoorOpen, Bell, BellOff, Lightbulb, RefreshCw, 
   Send, Sliders, Eye, AlertTriangle, CheckCircle2, Clock, 
-  Cpu, Server, Power, Layers, Database
+  Cpu, Server, Power, Layers, Database, Video, VideoOff,
+  Maximize2, ExternalLink, ShieldCheck, Camera, RotateCcw
 } from 'lucide-react';
 import { 
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer 
@@ -41,6 +42,11 @@ export default function App() {
   const [secondsAgo, setSecondsAgo] = useState(0);
   const [localPingResult, setLocalPingResult] = useState(null);
   const [isPinging, setIsPinging] = useState(false);
+
+  // Video Streaming State
+  const [streamRole, setStreamRole] = useState('viewer');
+  const [streamRefreshKey, setStreamRefreshKey] = useState(0);
+  const [videoDoubleSpace, setVideoDoubleSpace] = useState(true);
 
   const showToast = (msg, type = 'info') => {
     setToastMessage({ msg, type, id: Date.now() });
@@ -161,6 +167,235 @@ export default function App() {
       }
     });
   };
+
+  const renderSurveillanceSection = () => (
+    <section className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 md:p-6 shadow-2xl relative overflow-hidden space-y-6">
+      {/* Video Surveillance Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-2xl text-rose-400">
+            <Video className="w-5 h-5 animate-pulse" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
+              </span>
+              <span className="text-xs uppercase tracking-widest font-mono text-rose-400 font-bold">Live Camera Surveillance Stream</span>
+            </div>
+            <h2 className="text-lg md:text-xl font-bold tracking-tight text-white flex items-center gap-2 mt-0.5">
+              Gate Entrance Video Footage
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 font-mono text-cyan-300">
+                WebRTC Live
+              </span>
+            </h2>
+          </div>
+        </div>
+
+        {/* Video Stream Controls & Links */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="bg-slate-900 border border-slate-700/80 rounded-xl p-1 flex items-center gap-1">
+            <button
+              onClick={() => setStreamRole('viewer')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                streamRole === 'viewer'
+                  ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Viewer Feed
+            </button>
+            <button
+              onClick={() => setStreamRole('broadcaster')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                streamRole === 'broadcaster'
+                  ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Broadcaster (Webcam)
+            </button>
+          </div>
+
+          <button
+            onClick={() => setVideoDoubleSpace(!videoDoubleSpace)}
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
+            title="Toggle Double Viewport Space"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-cyan-400" />
+            {videoDoubleSpace ? 'Double Space (580px)' : 'Standard Space (380px)'}
+          </button>
+
+          <button
+            onClick={() => setStreamRefreshKey(k => k + 1)}
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
+            title="Reload video stream"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+            Refresh Feed
+          </button>
+
+          <a
+            href="https://camerastreamingsite-frontend.vercel.app/?role=broadcaster"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white flex items-center gap-1.5 shadow-md shadow-cyan-600/20 transition-all"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Launch Broadcaster <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+      </div>
+
+      {/* Double Space Video Surveillance Viewport */}
+      <div className={`w-full rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 relative shadow-2xl transition-all duration-300 ${
+        videoDoubleSpace ? 'h-[500px] md:h-[580px]' : 'h-[360px] md:h-[400px]'
+      }`}>
+        <iframe
+          key={`${streamRole}-${streamRefreshKey}`}
+          src={`https://camerastreamingsite-frontend.vercel.app/?role=${streamRole}`}
+          title="Live Camera Surveillance Video Footage"
+          className="w-full h-full border-0"
+          allow="camera; microphone; display-capture; autoplay"
+        />
+      </div>
+
+      {/* PROPER HELMET DETECTION STATUS & ACTIONS DIRECTLY BELOW VIDEO */}
+      <div className="space-y-4 pt-2">
+        {/* Large Status Display Banner */}
+        <div className={`p-5 rounded-2xl border transition-all duration-300 flex flex-col md:flex-row items-center justify-between gap-5 shadow-xl ${
+          deviceState.helmet_status === 'HELMET'
+            ? 'bg-gradient-to-r from-emerald-950/80 via-emerald-900/30 to-slate-900 border-emerald-500/60 shadow-emerald-500/10'
+            : deviceState.helmet_status === 'NO_HELMET'
+            ? 'bg-gradient-to-r from-rose-950/90 via-red-900/40 to-slate-900 border-rose-500/70 shadow-rose-500/15 animate-pulse'
+            : 'bg-slate-900/90 border-slate-700 shadow-slate-950/50'
+        }`}>
+          <div className="flex items-center gap-4 text-center md:text-left flex-col md:flex-row">
+            <div className={`p-4 rounded-2xl border shadow-inner ${
+              deviceState.helmet_status === 'HELMET'
+                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                : deviceState.helmet_status === 'NO_HELMET'
+                ? 'bg-rose-500/20 border-rose-500/50 text-rose-400 animate-bounce'
+                : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400'
+            }`}>
+              {deviceState.helmet_status === 'HELMET' ? (
+                <ShieldCheck className="w-10 h-10" />
+              ) : deviceState.helmet_status === 'NO_HELMET' ? (
+                <AlertTriangle className="w-10 h-10" />
+              ) : (
+                <Camera className="w-10 h-10" />
+              )}
+            </div>
+            <div>
+              <div className="flex items-center justify-center md:justify-start gap-2">
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono tracking-wider uppercase border ${
+                  deviceState.helmet_status === 'HELMET'
+                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                    : deviceState.helmet_status === 'NO_HELMET'
+                    ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                    : 'bg-slate-800 border-slate-700 text-slate-300'
+                }`}>
+                  {deviceState.helmet_status === 'HELMET'
+                    ? 'AI STATUS: SAFE / VERIFIED'
+                    : deviceState.helmet_status === 'NO_HELMET'
+                    ? 'AI STATUS: SAFETY VIOLATION'
+                    : 'AI STATUS: STANDBY SCANNING'}
+                </span>
+                <span className="text-xs font-mono text-slate-400">
+                  Entrance Gate Checkpoint
+                </span>
+              </div>
+
+              <h3 className={`text-xl md:text-2xl font-black tracking-tight mt-1 ${
+                deviceState.helmet_status === 'HELMET'
+                  ? 'text-emerald-400'
+                  : deviceState.helmet_status === 'NO_HELMET'
+                  ? 'text-rose-400'
+                  : 'text-slate-200'
+              }`}>
+                {deviceState.helmet_status === 'HELMET'
+                  ? 'HELMET DETECTED - ENTRY AUTHORIZED'
+                  : deviceState.helmet_status === 'NO_HELMET'
+                  ? 'NO HELMET DETECTED - ACCESS RESTRICTED'
+                  : 'WAITING FOR AI HELMET DETECTION'}
+              </h3>
+
+              <p className="text-xs text-slate-400 mt-1 max-w-xl">
+                {deviceState.helmet_status === 'HELMET'
+                  ? 'Rider wearing standard safety helmet. Barrier gate commanded to OPEN, green LED active.'
+                  : deviceState.helmet_status === 'NO_HELMET'
+                  ? 'Rider detected WITHOUT required helmet! Gate remains CLOSED, red LED active, buzzer alarmed.'
+                  : 'Position motorcycle at entrance line. Video stream is analyzing for safety helmet compliance.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Action Buttons Directly Below Video / On Right */}
+          <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+            <button
+              onClick={() => {
+                sendCommand('HELMET_APPROVED', { helmet: true });
+                sendCommand('SET_HELMET_TEST', { helmet: true });
+              }}
+              className="w-full sm:w-auto px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 active:scale-95"
+            >
+              <CheckCircle2 className="w-4 h-4" /> Authorize Helmet (Safe)
+            </button>
+
+            <button
+              onClick={() => {
+                sendCommand('HELMET_DENIED', { helmet: false });
+                sendCommand('SET_HELMET_TEST', { helmet: false });
+              }}
+              className="w-full sm:w-auto px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm transition-all shadow-lg shadow-rose-600/20 flex items-center justify-center gap-2 active:scale-95"
+            >
+              <AlertTriangle className="w-4 h-4" /> Deny Access (Violation)
+            </button>
+
+            <button
+              onClick={() => sendCommand('RESET_HELMET')}
+              className="w-full sm:w-auto px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold text-sm transition-all flex items-center justify-center gap-2 active:scale-95"
+              title="Reset to Waiting State"
+            >
+              <RotateCcw className="w-4 h-4" /> Reset
+            </button>
+          </div>
+        </div>
+
+        {/* Real-time Hardware Telemetry Strip Below Video & Status */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+            <span className="text-slate-400">Gate Barrier:</span>
+            <span className={`font-bold ${deviceState.gate_state === 'OPEN' ? 'text-emerald-400' : 'text-slate-300'}`}>
+              {deviceState.gate_state}
+            </span>
+          </div>
+
+          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+            <span className="text-slate-400">Entry IR (GPIO 32):</span>
+            <span className={`font-bold ${deviceState.entry_ir ? 'text-rose-400' : 'text-emerald-400'}`}>
+              {deviceState.entry_ir ? 'Vehicle Present' : 'Clear'}
+            </span>
+          </div>
+
+          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+            <span className="text-slate-400">Ultrasonic Range:</span>
+            <span className="text-cyan-400 font-bold">
+              {deviceState.distance_cm >= 0 ? `${deviceState.distance_cm} cm` : 'Clear'}
+            </span>
+          </div>
+
+          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+            <span className="text-slate-400">Buzzer Alarm:</span>
+            <span className={`font-bold ${deviceState.buzzer_state ? 'text-rose-400' : 'text-slate-400'}`}>
+              {deviceState.buzzer_state ? 'ACTIVE' : 'MUTED'}
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
 
   return (
     <div className="min-h-screen bg-iotDark-900 text-slate-100 flex flex-col">
@@ -330,6 +565,9 @@ export default function App() {
           {/* TAB 1: SYSTEM OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
+              {/* LIVE CAMERA SURVEILLANCE & HELMET STATUS SECTION */}
+              {renderSurveillanceSection()}
+
               {/* Telemetry Real-time Chart */}
               <div className="bg-iotDark-800 border border-slate-800 rounded-2xl p-6">
                 <h2 className="text-base font-bold text-white mb-4 flex items-center gap-2">
@@ -520,30 +758,23 @@ export default function App() {
 
           {/* TAB 5: HELMET DETECTION MONITORING */}
           {activeTab === 'helmet' && (
-            <div className="bg-iotDark-800 border border-slate-800 rounded-2xl p-6 space-y-6">
-              <div className="flex justify-between items-center flex-wrap gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-white">Laptop USB Webcam AI Helmet Detector</h2>
-                  <p className="text-xs text-slate-400">YOLOv8 deep learning vision agent streams live safety events to Supabase.</p>
-                </div>
-                <span className="text-xs px-3 py-1 rounded-full font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-                  Python YOLO Active
-                </span>
-              </div>
+            <div className="space-y-6">
+              {/* LIVE CAMERA SURVEILLANCE & HELMET STATUS SECTION */}
+              {renderSurveillanceSection()}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <button
-                  onClick={() => sendCommand('SET_HELMET_TEST', { helmet: true })}
-                  className="p-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center justify-center gap-3 transition-all"
-                >
-                  <CheckCircle2 className="w-5 h-5" /> Simulate Helmet Detected (Safe)
-                </button>
-                <button
-                  onClick={() => sendCommand('SET_HELMET_TEST', { helmet: false })}
-                  className="p-5 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold flex items-center justify-center gap-3 transition-all shadow-lg shadow-red-600/20"
-                >
-                  <AlertTriangle className="w-5 h-5" /> Simulate No Helmet (Violation)
-                </button>
+              {/* Advanced YOLO Model Info & Parameters */}
+              <div className="bg-iotDark-800 border border-slate-800 rounded-2xl p-6">
+                <div className="flex justify-between items-center mb-4">
+                  <h3 className="font-bold text-white flex items-center gap-2">
+                    <ShieldAlert className="w-5 h-5 text-cyan-400" /> YOLOv8 Computer Vision Pipeline Details
+                  </h3>
+                  <span className="text-xs px-3 py-1 rounded-full font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                    Live Inference Pipeline
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  The video stream is captured from your laptop camera or remote security camera. The YOLOv8 model runs real-time inference detecting motorcyclists and classifying helmet vs no-helmet. On compliance, the gate receives authorization via Supabase Realtime &amp; the local ESP32 bridge.
+                </p>
               </div>
             </div>
           )}
