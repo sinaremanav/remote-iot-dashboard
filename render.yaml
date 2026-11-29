@@ -1,0 +1,32 @@
+services:
+  # Backend API & WebSocket Service (Node.js Express + Socket.IO + Supabase)
+  - type: web
+    name: remote-iot-dashboard-backend
+    env: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: PORT
+        value: 5000
+      - key: SUPABASE_URL
+        value: https://nzknwzmifomcihprebxf.supabase.co
+      - key: SUPABASE_ANON_KEY
+        value: sb_publishable_lpkGydBmtn5J-u1QwZt4eQ_nTc-9mmW
+      - key: DEVICE_ID
+        value: esp32_main
+
+  # Frontend Static Site (React 18 + Vite + Tailwind CSS + WebRTC)
+  - type: web
+    name: remote-iot-dashboard-frontend
+    env: static
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_SUPABASE_URL
+        value: https://nzknwzmifomcihprebxf.supabase.co
+      - key: VITE_SUPABASE_ANON_KEY
+        value: sb_publishable_lpkGydBmtn5J-u1QwZt4eQ_nTc-9mmW
+      - key: VITE_BACKEND_URL
+        value: https://remote-iot-dashboard.onrender.com
