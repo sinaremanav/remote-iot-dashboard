@@ -206,6 +206,25 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ command: cmd, payload })
     }).catch(() => {});
+
+    // 4. Parallel Direct Local LAN Dispatch (Instant sub-10ms if browser on same Wi-Fi)
+    const espIp = deviceState.ip_address && deviceState.ip_address !== '--' ? deviceState.ip_address : '172.23.174.184';
+    let localPath = '';
+    if (cmd === 'BUZZER_ON') localPath = '/buzzer/on';
+    else if (cmd === 'BUZZER_OFF') localPath = '/buzzer/off';
+    else if (cmd === 'OPEN_GATE') localPath = '/open';
+    else if (cmd === 'CLOSE_GATE') localPath = '/close';
+    else if (cmd === 'SET_AUTO') localPath = '/auto';
+    else if (cmd === 'HELMET_APPROVED') localPath = '/api/detection?helmet=1';
+    else if (cmd === 'HELMET_DENIED') localPath = '/api/detection?helmet=0';
+    else if (cmd === 'RED_ON') localPath = '/led/on';
+    else if (cmd === 'RED_OFF') localPath = '/led/off';
+    else if (cmd === 'GREEN_ON') localPath = '/green/on';
+    else if (cmd === 'GREEN_OFF') localPath = '/green/off';
+
+    if (localPath) {
+      fetch(`http://${espIp}${localPath}`, { mode: 'no-cors' }).catch(() => {});
+    }
   };
 
   const renderSurveillanceSection = () => (
@@ -675,6 +694,86 @@ export default function App() {
                 >
                   Apply Angle ({servoAngle}°)
                 </button>
+              </div>
+
+              {/* Buzzer Alarm Controller (GPIO 19) */}
+              <div className={`border rounded-2xl p-6 space-y-4 transition-all ${
+                deviceState.buzzer_state 
+                  ? 'bg-red-950/20 border-red-500/50 shadow-lg shadow-red-500/10' 
+                  : 'bg-iotDark-800 border-slate-800'
+              }`}>
+                <div className="flex justify-between items-center">
+                  <h3 className="font-bold text-white flex items-center gap-2">
+                    <Bell className={`w-5 h-5 ${deviceState.buzzer_state ? 'text-red-400 animate-bounce' : 'text-cyan-400'}`} /> 
+                    Audible Alarm Buzzer (GPIO 19)
+                  </h3>
+                  <span className={`px-2.5 py-1 rounded-full text-xs font-mono font-bold border ${
+                    deviceState.buzzer_state 
+                      ? 'bg-red-500/20 border-red-500/40 text-red-300 animate-pulse' 
+                      : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}>
+                    {deviceState.buzzer_state ? 'SIREN ACTIVE' : 'MUTED / OFF'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Sends direct 2.5 kHz hardware siren command to ESP32 Pin 19. Also auto-triggers on helmet violations.
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    onClick={() => {
+                      sendCommand('BUZZER_ON');
+                      showToast('Buzzer Siren Activated!', 'danger');
+                    }}
+                    className={`py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 ${
+                      deviceState.buzzer_state 
+                        ? 'bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-600/30' 
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                    }`}
+                  >
+                    <Bell className="w-4 h-4 text-red-400" /> Sound Alarm
+                  </button>
+                  <button
+                    onClick={() => {
+                      sendCommand('BUZZER_OFF');
+                      showToast('Buzzer Silenced', 'info');
+                    }}
+                    className="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-bold text-sm transition-all flex items-center justify-center gap-2"
+                  >
+                    <BellOff className="w-4 h-4" /> Silence Buzzer
+                  </button>
+                </div>
+              </div>
+
+              {/* Status Warning LEDs Controller */}
+              <div className="bg-iotDark-800 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <h3 className="font-bold text-white flex items-center gap-2">
+                  <Lightbulb className="w-5 h-5 text-amber-400" /> Physical Status Indicator LEDs
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Red LED (GPIO 23) indicates barrier lockdown / violation. Green LED (GPIO 22) indicates safety verified & access granted.
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    onClick={() => sendCommand(deviceState.red_led_state ? 'RED_OFF' : 'RED_ON')}
+                    className={`py-3 rounded-xl font-bold text-sm border transition-all ${
+                      deviceState.red_led_state 
+                        ? 'bg-red-600 text-white border-red-500 shadow-md shadow-red-600/20' 
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    Red LED: {deviceState.red_led_state ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    onClick={() => sendCommand(deviceState.green_led_state ? 'GREEN_OFF' : 'GREEN_ON')}
+                    className={`py-3 rounded-xl font-bold text-sm border transition-all ${
+                      deviceState.green_led_state 
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-600/20' 
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    Green LED: {deviceState.green_led_state ? 'ON' : 'OFF'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
