@@ -38,10 +38,71 @@ export default function App() {
   const [historyData, setHistoryData] = useState([]);
   const [recentLogs, setRecentLogs] = useState([]);
   const [toastMessage, setToastMessage] = useState(null);
+  const [secondsAgo, setSecondsAgo] = useState(0);
+  const [localPingResult, setLocalPingResult] = useState(null);
+  const [isPinging, setIsPinging] = useState(false);
 
   const showToast = (msg, type = 'info') => {
     setToastMessage({ msg, type, id: Date.now() });
     setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // Live timer for last_seen elapsed seconds
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (deviceState.last_seen) {
+        const diff = Math.floor((Date.now() - new Date(deviceState.last_seen).getTime()) / 1000);
+        setSecondsAgo(Math.max(0, diff));
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [deviceState.last_seen]);
+
+  // Initial Data Fetch & Direct Supabase Realtime Fallback
+  useEffect(() => {
+    const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://remote-iot-dashboard.onrender.com';
+    
+    // 1. Instant state fetch on page open
+    fetch(`${BACKEND_URL}/api/state`)
+      .then(r => r.json())
+      .then(data => {
+        if (data && data.device_id) {
+          setDeviceState(prev => ({ ...prev, ...data }));
+        }
+      })
+      .catch(() => {});
+
+    // 2. Direct Supabase Realtime Channel
+    const channel = supabase
+      .channel('frontend_realtime:device_state')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'device_state' }, payload => {
+        if (payload.new) {
+          setDeviceState(prev => ({ ...prev, ...payload.new }));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  // Ping local ESP32 directly from the browser
+  const pingLocalESP32 = async () => {
+    setIsPinging(true);
+    const start = Date.now();
+    try {
+      const res = await fetch('http://172.23.174.184/api/status', { method: 'GET', mode: 'cors' });
+      const data = await res.json();
+      const rtt = Date.now() - start;
+      setLocalPingResult({ success: true, rtt, ip: data.ip });
+      showToast(`Local ESP32 reachable at ${data.ip} (${rtt}ms)`, 'success');
+    } catch (e) {
+      setLocalPingResult({ success: false, error: 'Cannot reach from this network (browser outside local Wi-Fi)' });
+      showToast('Cannot reach local IP directly. Using Cloud Backend.', 'info');
+    } finally {
+      setIsPinging(false);
+    }
   };
 
   // Socket.IO Realtime synchronization
@@ -119,25 +180,50 @@ export default function App() {
 
         {/* Global Connection Badges */}
         <div className="flex items-center gap-3 flex-wrap">
-          <div className={`px-3 py-1.5 rounded-full text-xs font-bold font-mono flex items-center gap-2 border ${
+          <div className={`px-3 py-1.5 rounded-full text-xs font-bold font-mono flex items-center gap-2 border shadow-sm ${
             deviceState.online 
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' 
-              : 'bg-red-500/10 border-red-500/30 text-red-400'
+              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400 shadow-emerald-500/10' 
+              : 'bg-red-500/15 border-red-500/40 text-red-400 shadow-red-500/10'
           }`}>
-            {deviceState.online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-            {deviceState.online ? 'ESP32 ONLINE' : 'ESP32 OFFLINE'}
+            <span className={`w-2.5 h-2.5 rounded-full ${deviceState.online ? 'bg-emerald-400 animate-ping' : 'bg-red-400'}`}></span>
+            {deviceState.online ? 'ESP32 CONNECTED' : 'ESP32 OFFLINE'}
+          </div>
+
+          <div className="px-3 py-1.5 rounded-full text-xs font-mono bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5">
+            <Wifi className="w-3.5 h-3.5 text-cyan-400" />
+            <span>IP: {deviceState.ip_address || '172.23.174.184'}</span>
           </div>
 
           <div className="px-3 py-1.5 rounded-full text-xs font-mono bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" />
-            <span>RTT: {latencyMs}ms</span>
-          </div>
-
-          <div className="px-3 py-1.5 rounded-full text-xs font-mono bg-slate-800 border border-slate-700 text-slate-300">
-            IP: {deviceState.ip_address || '192.168.x.x'}
+            <span>Last Signal: {secondsAgo < 5 ? 'Active now' : `${secondsAgo}s ago`}</span>
           </div>
         </div>
       </header>
+
+      {/* Live Connection Diagnostics Strip */}
+      <div className={`px-6 py-2.5 text-xs font-mono flex flex-wrap items-center justify-between gap-3 border-b ${
+        deviceState.online 
+          ? 'bg-emerald-950/30 border-emerald-900/40 text-emerald-300' 
+          : 'bg-amber-950/30 border-amber-900/40 text-amber-300'
+      }`}>
+        <div className="flex items-center gap-2">
+          <Activity className="w-4 h-4 text-cyan-400" />
+          <span>
+            {deviceState.online 
+              ? `Live stream connected to ESP32 on ${deviceState.ip_address || '172.23.174.184'} via Cloud Bridge & Supabase Realtime.` 
+              : 'ESP32 is offline. Connect ESP32 or run cloud bridge to stream live telemetry.'}
+          </span>
+        </div>
+        <button 
+          onClick={pingLocalESP32}
+          disabled={isPinging}
+          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-200 transition-all flex items-center gap-1.5 active:scale-95"
+        >
+          <RefreshCw className={`w-3 h-3 ${isPinging ? 'animate-spin' : ''}`} />
+          {isPinging ? 'Testing 172.23.174.184...' : 'Ping ESP32 (172.23.174.184)'}
+        </button>
+      </div>
 
       {/* Main Layout: Sidebar & Content Area */}
       <div className="flex-1 flex flex-col md:flex-row">

@@ -1,9 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { io } from 'socket.io-client';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://your-project.supabase.co';
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || 'your-anon-key';
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://nzknwzmifomcihprebxf.supabase.co';
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_lpkGydBmtn5J-u1QwZt4eQ_nTc-9mmW';
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://remote-iot-dashboard.onrender.com';
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
