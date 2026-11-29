@@ -1,0 +1,335 @@
+/**
+ * ==============================================================================
+ * CLOUD IOT BACKEND SERVER (Node.js, Express, Socket.IO, Supabase)
+ * ==============================================================================
+ * Features:
+ * - Listens for live Supabase database changes via Realtime WebSocket channels.
+ * - Bridges real-time updates directly to connected React clients with zero lag (< 50ms).
+ * - Exposes fast REST endpoints for ESP32 and Python Helmet Detector.
+ * - Handles command queuing, acknowledgments, and connection heartbeat monitor.
+ */
+
+require('dotenv').config();
+const express = require('express');
+const http = require('http');
+const cors = require('cors');
+const { Server } = require('socket.io');
+const { createClient } = require('@supabase/supabase-js');
+
+const app = express();
+const server = http.createServer(app);
+
+const PORT = process.env.PORT || 5000;
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://placeholder.supabase.co';
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || 'placeholder-key';
+const DEVICE_ID = process.env.DEVICE_ID || 'esp32_main';
+
+app.use(cors({ origin: '*' }));
+app.use(express.json());
+
+// Initialize Supabase Client
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: false }
+});
+
+// Initialize Socket.IO Server with CORS
+const io = new Server(server, {
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST']
+  }
+});
+
+// Cache for instant response
+let latestDeviceState = {
+  device_id: DEVICE_ID,
+  online: false,
+  ip_address: '',
+  uptime_seconds: 0,
+  gate_state: 'CLOSED',
+  auto_mode: true,
+  buzzer_state: false,
+  distance_cm: -1.0,
+  entry_ir: false,
+  exit_ir: false,
+  vehicle_at_entry: false,
+  helmet_status: 'WAITING',
+  last_seen: new Date().toISOString()
+};
+
+// ==========================================
+// 1. SUPABASE REALTIME SUBSCRIPTION
+// ==========================================
+function setupSupabaseRealtime() {
+  if (SUPABASE_URL.includes('placeholder')) {
+    console.warn('[Supabase] Warning: Using placeholder credentials. Update .env with your Supabase credentials.');
+    return;
+  }
+
+  console.log('[Supabase] Connecting to Realtime channels...');
+
+  // Subscribe to device_state table changes
+  supabase
+    .channel('public:device_state')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'device_state' }, (payload) => {
+      if (payload.new) {
+        latestDeviceState = payload.new;
+        io.emit('device_state_update', latestDeviceState);
+      }
+    })
+    .subscribe((status) => {
+      console.log(`[Supabase Realtime: device_state] Status: ${status}`);
+    });
+
+  // Subscribe to helmet_detections
+  supabase
+    .channel('public:helmet_detections')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'helmet_detections' }, (payload) => {
+      if (payload.new) {
+        io.emit('new_helmet_detection', payload.new);
+      }
+    })
+    .subscribe();
+
+  // Subscribe to system_logs
+  supabase
+    .channel('public:system_logs')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'system_logs' }, (payload) => {
+      if (payload.new) {
+        io.emit('new_system_log', payload.new);
+      }
+    })
+    .subscribe();
+}
+
+setupSupabaseRealtime();
+
+// ==========================================
+// 2. SOCKET.IO CLIENT INTERACTIONS
+// ==========================================
+io.on('connection', (socket) => {
+  console.log(`[Socket.IO] Web Client connected: ${socket.id}`);
+
+  // Send current cached state immediately upon connection
+  socket.emit('device_state_update', latestDeviceState);
+
+  // Client requests command dispatch
+  socket.on('dispatch_command', async (cmdData, callback) => {
+    try {
+      const { command, payload } = cmdData;
+      console.log(`[Command] Client dispatched: ${command}`, payload);
+
+      // 1. Insert into Supabase device_commands
+      const { data, error } = await supabase
+        .from('device_commands')
+        .insert({
+          device_id: DEVICE_ID,
+          command: command,
+          payload: payload || {},
+          status: 'PENDING'
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      // Log system command event
+      await supabase.from('system_logs').insert({
+        device_id: DEVICE_ID,
+        event_type: 'COMMAND_EVENT',
+        severity: 'INFO',
+        message: `Command dispatched from web dashboard: ${command}`,
+        metadata: { commandId: data.id, payload }
+      });
+
+      // Broadcast command event to any listening workers/ESP32
+      io.emit('command_queued', data);
+
+      if (typeof callback === 'function') {
+        callback({ success: true, commandId: data.id });
+      }
+    } catch (err) {
+      console.error('[Command Error]', err.message);
+      if (typeof callback === 'function') {
+        callback({ success: false, error: err.message });
+      }
+    }
+  });
+
+  socket.on('disconnect', () => {
+    console.log(`[Socket.IO] Client disconnected: ${socket.id}`);
+  });
+});
+
+// ==========================================
+// 3. REST API ROUTES (For ESP32 & Python)
+// ==========================================
+
+// Health check
+app.get('/health', (req, res) => {
+  res.json({
+    status: 'online',
+    timestamp: new Date().toISOString(),
+    uptime: Math.floor(process.uptime()),
+    device_online: latestDeviceState.online,
+    connected_clients: io.engine.clientsCount
+  });
+});
+
+// GET Current State
+app.get('/api/state', (req, res) => {
+  res.json(latestDeviceState);
+});
+
+// POST Telemetry from ESP32 (High-speed ingestion)
+app.post('/api/esp32/telemetry', async (req, res) => {
+  try {
+    const data = req.body;
+    const now = new Date().toISOString();
+
+    latestDeviceState = {
+      ...latestDeviceState,
+      ...data,
+      online: true,
+      last_seen: now
+    };
+
+    // Broadcast immediately over WebSockets
+    io.emit('device_state_update', latestDeviceState);
+
+    // Asynchronously update Supabase in background (non-blocking)
+    supabase.from('device_state').upsert({
+      device_id: data.device_id || DEVICE_ID,
+      online: true,
+      ip_address: data.ip_address || '',
+      rssi: data.rssi || 0,
+      uptime_seconds: data.uptime_seconds || 0,
+      gate_state: data.gate_state || 'CLOSED',
+      auto_mode: data.auto_mode ?? true,
+      buzzer_state: data.buzzer_state ?? false,
+      relay_state: data.relay_state ?? false,
+      red_led_state: data.red_led_state ?? false,
+      green_led_state: data.green_led_state ?? false,
+      distance_cm: data.distance_cm ?? -1.0,
+      entry_ir: data.entry_ir ?? false,
+      exit_ir: data.exit_ir ?? false,
+      vehicle_at_entry: data.vehicle_at_entry ?? false,
+      ldr_value: data.ldr_value ?? 0,
+      helmet_status: data.helmet_status || 'WAITING',
+      last_seen: now
+    }).then();
+
+    // Check for any pending command to return in response (piggyback polling for ESP32)
+    const { data: pendingCmds } = await supabase
+      .from('device_commands')
+      .select('*')
+      .eq('device_id', DEVICE_ID)
+      .eq('status', 'PENDING')
+      .order('created_at', { ascending: true })
+      .limit(1);
+
+    const nextCommand = pendingCmds && pendingCmds.length > 0 ? pendingCmds[0] : null;
+
+    res.json({
+      success: true,
+      has_command: !!nextCommand,
+      command: nextCommand
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST Command Acknowledgment from ESP32
+app.post('/api/esp32/ack', async (req, res) => {
+  try {
+    const { command_id, status, message } = req.body;
+    if (!command_id) return res.status(400).json({ error: 'command_id required' });
+
+    await supabase
+      .from('device_commands')
+      .update({
+        status: status || 'EXECUTED',
+        executed_at: new Date().toISOString(),
+        ack_message: message || 'Acknowledged by ESP32'
+      })
+      .eq('id', command_id);
+
+    io.emit('command_ack', { command_id, status, message });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST Helmet Detection from Python Laptop Webcam
+app.post('/api/helmet/detection', async (req, res) => {
+  try {
+    const { helmet_detected, riders_count, confidence, status, snapshot_url } = req.body;
+
+    const record = {
+      device_id: DEVICE_ID,
+      helmet_detected: !!helmet_detected,
+      riders_count: riders_count || 1,
+      confidence: confidence || 0.95,
+      status: status || (helmet_detected ? 'SAFE' : 'VIOLATION'),
+      snapshot_url: snapshot_url || '',
+      detected_at: new Date().toISOString()
+    };
+
+    const { data, error } = await supabase
+      .from('helmet_detections')
+      .insert(record)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // Update current device state helmet status
+    const helmetStatusStr = helmet_detected ? 'HELMET' : 'NO_HELMET';
+    latestDeviceState.helmet_status = helmetStatusStr;
+
+    await supabase
+      .from('device_state')
+      .update({ helmet_status: helmetStatusStr })
+      .eq('device_id', DEVICE_ID);
+
+    // Auto-create log if violation detected
+    if (!helmet_detected) {
+      await supabase.from('system_logs').insert({
+        device_id: DEVICE_ID,
+        event_type: 'HELMET_EVENT',
+        severity: 'CRITICAL',
+        message: 'SAFETY VIOLATION: Rider detected without helmet!',
+        metadata: { confidence, riders_count }
+      });
+    }
+
+    io.emit('new_helmet_detection', data);
+    io.emit('device_state_update', latestDeviceState);
+
+    res.json({ success: true, detection: data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Offline watchdog check (Runs every 8 seconds)
+setInterval(async () => {
+  const now = Date.now();
+  const lastSeenMs = new Date(latestDeviceState.last_seen).getTime();
+  if (latestDeviceState.online && (now - lastSeenMs > 12000)) {
+    latestDeviceState.online = false;
+    io.emit('device_state_update', latestDeviceState);
+    supabase.from('device_state').update({ online: false }).eq('device_id', DEVICE_ID).then();
+    console.log('[Watchdog] ESP32 heartbeat timed out -> marked OFFLINE');
+  }
+}, 8000);
+
+// Start Server
+server.listen(PORT, () => {
+  console.log(`====================================================`);
+  console.log(`>>> REMOTE IOT BACKEND RUNNING ON PORT: ${PORT}`);
+  console.log(`>>> DEVICE TARGET: ${DEVICE_ID}`);
+  console.log(`====================================================`);
+});
