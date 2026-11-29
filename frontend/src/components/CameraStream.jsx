@@ -22,7 +22,11 @@ export default function CameraStream({
   doubleSpace = true,
   onToggleSpace,
   onAiUpdate,
-  onAiDetection
+  onAiDetection,
+  confThreshold = 0.40,
+  buzzerState = false,
+  onToggleBuzzer,
+  helmetStatus = 'UNKNOWN'
 }) {
   const [streamMode, setStreamMode] = useState('direct'); // 'direct' | 'portal'
   const [streamStatus, setStreamStatus] = useState('connecting'); // 'connecting' | 'live' | 'no-broadcaster' | 'disconnected'
@@ -40,6 +44,11 @@ export default function CameraStream({
   const pcRef = useRef(null);
   const candidateQueueRef = useRef([]);
   const activeRendererRef = useRef('none'); // 'video' | 'canvas' | 'none'
+  const confThresholdRef = useRef(confThreshold);
+
+  useEffect(() => {
+    confThresholdRef.current = confThreshold;
+  }, [confThreshold]);
 
   // Initialize Native WebRTC & WebSocket Stream (Exact Match to SmartHelmet_ESP32/index.html)
   useEffect(() => {
@@ -396,7 +405,7 @@ export default function CameraStream({
         const outData = outputTensor.data;
 
         const numAnchors = 8400;
-        const confThresh = 0.40;
+        const confThresh = confThresholdRef.current ?? 0.40;
         const boxes = [];
 
         for (let col = 0; col < numAnchors; col++) {
@@ -475,6 +484,49 @@ export default function CameraStream({
       if (intervalId) clearInterval(intervalId);
     };
   }, [streamMode, onAiUpdate, onAiDetection]);
+
+  // Bridge detection events from broadcast tabs if any (matches SmartHelmet_ESP32)
+  useEffect(() => {
+    const handleMsg = (event) => {
+      if (event.data && event.data.type === 'HELMET_DETECTION') {
+        const isDetected = event.data.helmetDetected;
+        if (onAiUpdate) {
+          onAiUpdate({
+            helmetCount: event.data.helmetCount || 0,
+            violationCount: event.data.violationCount || 0,
+            compliance: event.data.compliance || 100,
+            safetyStatus: event.data.status === 'NO_HELMET' ? 'VIOLATION' : 'SAFE'
+          });
+        }
+        if (onAiDetection) {
+          onAiDetection(isDetected);
+        }
+      }
+    };
+    window.addEventListener('message', handleMsg);
+    return () => window.removeEventListener('message', handleMsg);
+  }, [onAiUpdate, onAiDetection]);
+
+  // Screen WakeLock: Keeps screen active and prevents background video freeze
+  useEffect(() => {
+    let wakeLock = null;
+    const requestLock = async () => {
+      if ('wakeLock' in navigator) {
+        try {
+          wakeLock = await navigator.wakeLock.request('screen');
+        } catch (e) {}
+      }
+    };
+    requestLock();
+    const handleVis = () => {
+      if (document.visibilityState === 'visible') requestLock();
+    };
+    document.addEventListener('visibilitychange', handleVis);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVis);
+      if (wakeLock) wakeLock.release().catch(() => {});
+    };
+  }, []);
 
   const handleReconnect = () => {
     if (pcRef.current) {
@@ -564,6 +616,21 @@ export default function CameraStream({
             </button>
           </div>
 
+          {onToggleBuzzer && (
+            <button
+              onClick={onToggleBuzzer}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${
+                buzzerState
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500 shadow-md shadow-rose-600/30 animate-pulse'
+                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+              }`}
+              title="Toggle Hardware Buzzer & Alarm"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              {buzzerState ? 'Buzzer: ALARM ON' : 'Buzzer: OFF'}
+            </button>
+          )}
+
           {onToggleSpace && (
             <button
               onClick={onToggleSpace}
@@ -610,13 +677,31 @@ export default function CameraStream({
         }`}
       >
         {/* Floating Top Surveillance Overlay */}
-        <div className="absolute top-3.5 left-3.5 z-30 flex items-center gap-2 pointer-events-none">
-          <div className="px-2.5 py-1 rounded-md bg-black/75 backdrop-blur-md border border-slate-700/60 text-xs font-mono font-bold flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-            <span className="text-white">LIVE</span>
+        <div className="absolute top-3.5 left-3.5 right-3.5 z-30 flex items-center justify-between pointer-events-none">
+          <div className="flex items-center gap-2">
+            <div className="px-2.5 py-1 rounded-md bg-black/75 backdrop-blur-md border border-slate-700/60 text-xs font-mono font-bold flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+              <span className="text-white">LIVE SURVEILLANCE</span>
+            </div>
+            <div className="hidden sm:block px-3 py-1 rounded-md bg-black/75 backdrop-blur-md border border-slate-700/60 text-xs font-mono text-cyan-300 font-semibold tracking-wider">
+              CAM-01: ENTRANCE BARRIER
+            </div>
           </div>
-          <div className="px-3 py-1 rounded-md bg-black/75 backdrop-blur-md border border-slate-700/60 text-xs font-mono text-cyan-300 font-semibold tracking-wider">
-            CAM-01: ENTRANCE BARRIER
+
+          <div className="flex items-center gap-2">
+            <span className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold border backdrop-blur-md ${
+              helmetStatus === 'HELMET'
+                ? 'bg-emerald-950/85 border-emerald-500/60 text-emerald-300'
+                : helmetStatus === 'NO_HELMET'
+                ? 'bg-rose-950/85 border-rose-500/60 text-rose-300 animate-pulse'
+                : 'bg-amber-950/85 border-amber-500/60 text-amber-300'
+            }`}>
+              {helmetStatus === 'HELMET'
+                ? 'HELMET DETECTED (SAFE)'
+                : helmetStatus === 'NO_HELMET'
+                ? 'NO HELMET (VIOLATION)'
+                : 'AI SCANNING...'}
+            </span>
           </div>
         </div>
 

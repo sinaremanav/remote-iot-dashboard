@@ -132,7 +132,7 @@ async function executeLocalCommand(command, cmdId, payload = {}) {
     endpoint = (payload?.helmet === false) ? '/api/detection?helmet=0' : '/api/detection?helmet=1';
   }
   else if (command === 'RESET_HELMET') endpoint = '/auto';
-  else if (command === 'SET_LCD') {
+  else if (command === 'SET_LCD' || command === 'SEND_SERIAL' || command === 'MESSAGE') {
     endpoint = `/api/message?text=${encodeURIComponent(payload?.text || '')}`;
   }
 
