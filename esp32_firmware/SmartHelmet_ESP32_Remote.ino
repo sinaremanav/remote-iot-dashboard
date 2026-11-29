@@ -31,14 +31,12 @@
  */
 
 // ------------ 1. WI-FI SETTINGS ------------
-const char* WIFI_SSID     = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+const char* WIFI_SSID     = "GalaxyF15";
+const char* WIFI_PASSWORD = "";
 
 // ------------ 2. CLOUD BACKEND SETTINGS ------------
-// Replace with your Render/cloud backend URL or your local network IP for testing:
-// Example Cloud: "https://your-backend.onrender.com"
-// Example Local: "http://192.168.1.100:5000"
-String BACKEND_URL = "http://192.168.1.100:5000";
+// Connected to your live Render cloud backend:
+String BACKEND_URL = "https://remote-iot-dashboard.onrender.com";
 const char* DEVICE_ID = "esp32_main";
 
 // Telemetry sync interval (milliseconds)
@@ -467,7 +465,16 @@ void sendCommandAck(const String& commandId, const String& status, const String&
 
   HTTPClient http;
   String url = BACKEND_URL + "/api/esp32/ack";
-  http.begin(url);
+  
+  if (url.startsWith("https://")) {
+    WiFiClientSecure secureClient;
+    secureClient.setInsecure();
+    http.begin(secureClient, url);
+  } else {
+    WiFiClient standardClient;
+    http.begin(standardClient, url);
+  }
+
   http.addHeader("Content-Type", "application/json");
 
   String payload = "{";
@@ -525,9 +532,18 @@ void syncCloudTelemetry() {
 
   HTTPClient http;
   String url = BACKEND_URL + "/api/esp32/telemetry";
-  http.begin(url);
+  
+  if (url.startsWith("https://")) {
+    WiFiClientSecure secureClient;
+    secureClient.setInsecure();
+    http.begin(secureClient, url);
+  } else {
+    WiFiClient standardClient;
+    http.begin(standardClient, url);
+  }
+
   http.addHeader("Content-Type", "application/json");
-  http.setTimeout(2000); // 2s timeout non-blocking
+  http.setTimeout(2500); // 2.5s timeout non-blocking
 
   // Build telemetry JSON payload matching Supabase device_state schema
   String gateStr = gateOpen ? "OPEN" : "CLOSED";
