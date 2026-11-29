@@ -1,4 +1,4 @@
-#ifndef INDEX_HTML_H
+﻿#ifndef INDEX_HTML_H
 #define INDEX_HTML_H
 
 #include <Arduino.h>
@@ -989,11 +989,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
         <header class="top-nav">
             <div class="brand-group">
                 <span class="eyebrow">IOT SMART HELMET & GATE PLATFORM</span>
-                <h1 class="brand-title">⛑ Control Center & Surveillance</h1>
+                <h1 class="brand-title">â›‘ Control Center & Surveillance</h1>
             </div>
             <div class="top-badges">
-                <span class="badge badge-amber" id="connPill">● Connecting to ESP32...</span>
-                <span class="badge badge-cyan" id="streamHealthBadge">⚡ Direct Stream</span>
+                <span class="badge badge-amber" id="connPill">â— Connecting to ESP32...</span>
+                <span class="badge badge-cyan" id="streamHealthBadge">âš¡ Direct Stream</span>
                 <span class="badge badge-cyan" id="clockPill">--:--:--</span>
             </div>
         </header>
@@ -1001,29 +1001,29 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
         <!-- Top 4 Dynamic Metrics -->
         <section class="metrics-grid">
             <article class="metric-card" id="metricCardHelmet">
-                <span class="metric-label">🪖 HELMET SAFETY</span>
+                <span class="metric-label">ðŸª– HELMET SAFETY</span>
                 <div class="metric-value" id="valHelmet">Waiting for AI</div>
                 <span class="metric-sub" id="subHelmet">Camera stream inspection active</span>
             </article>
 
             <article class="metric-card" id="metricCardVehicle">
-                <span class="metric-label">🚗 VEHICLE PROXIMITY</span>
+                <span class="metric-label">ðŸš— VEHICLE PROXIMITY</span>
                 <div class="metric-value" id="valVehicle">Checking...</div>
                 <span class="metric-sub" id="valDistance">Distance: -- cm</span>
             </article>
 
             <article class="metric-card" id="metricCardGate">
-                <span class="metric-label">🚪 GATE SERVO</span>
+                <span class="metric-label">ðŸšª GATE SERVO</span>
                 <div class="metric-value" id="valGate">Closed</div>
-                <span class="metric-sub" id="subGate">Model Gate Servo (0°)</span>
+                <span class="metric-sub" id="subGate">Model Gate Servo (0Â°)</span>
             </article>
 
             <article class="metric-card" id="metricCardAlarm">
-                <span class="metric-label">🚨 SAFETY ALARM</span>
+                <span class="metric-label">ðŸš¨ SAFETY ALARM</span>
                 <div class="metric-value" id="valAlarm">Inactive</div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
                     <span class="metric-sub" id="subAlarm">Buzzer & Red Warning LED</span>
-                    <button id="btnQuickAlarmToggle" class="btn danger" style="padding: 2px 8px; font-size: 10px; min-height: 24px;" onclick="quickToggleBuzzer()">🔔 Toggle</button>
+                    <button id="btnQuickAlarmToggle" class="btn danger" style="padding: 2px 8px; font-size: 10px; min-height: 24px;" onclick="quickToggleBuzzer()">ðŸ”” Toggle</button>
                 </div>
             </article>
         </section>
@@ -1031,7 +1031,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
         <!-- Live Automatic Gate State Machine Pipeline (From Handwritten Flowchart) -->
         <section class="flowchart-pipeline">
             <div class="pipeline-title">
-                <span>⚡ GATE STATE MACHINE</span>
+                <span>âš¡ GATE STATE MACHINE</span>
                 <span class="badge badge-cyan" id="autoModeBadge" style="font-size:10px; padding:2px 8px;">AUTO FLOWCHART</span>
             </div>
             <div class="flow-steps-container">
@@ -1039,17 +1039,17 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                     <span>1. Entry IR</span>
                     <span id="subNodeEntry" style="font-size:9px; opacity:0.8;">(Clear)</span>
                 </div>
-                <span class="flow-arrow">➔</span>
+                <span class="flow-arrow">âž”</span>
                 <div class="flow-node" id="nodeAi">
                     <span>2. Helmet Check</span>
                     <span id="subNodeAi" style="font-size:9px; opacity:0.8;">(AI Video)</span>
                 </div>
-                <span class="flow-arrow">➔</span>
+                <span class="flow-arrow">âž”</span>
                 <div class="flow-node" id="nodeGate">
                     <span>3. Gate Action</span>
                     <span id="subNodeGate" style="font-size:9px; opacity:0.8;">(Closed)</span>
                 </div>
-                <span class="flow-arrow">➔</span>
+                <span class="flow-arrow">âž”</span>
                 <div class="flow-node" id="nodeExit">
                     <span>4. Exit IR</span>
                     <span id="subNodeExit" style="font-size:9px; opacity:0.8;">(Clear)</span>
@@ -1064,14 +1064,14 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 <section class="panel camera-panel">
                     <div class="panel-header">
                         <div>
-                            <h2 class="panel-title">📹 Live Camera Surveillance Footage</h2>
+                            <h2 class="panel-title">ðŸ“¹ Live Camera Surveillance Footage</h2>
                             <span style="font-size:12px; color:var(--text-muted);" id="feedLabelText">Real-Time WebRTC Direct Stream (< 150ms)</span>
                         </div>
                         <div class="cam-toolbar">
-                            <button class="btn danger" id="btnStreamAlarm" onclick="quickToggleBuzzer()" title="Trigger / Mute Buzzer Alarm">🚨 Buzzer: OFF</button>
-                            <button class="btn btn-fullscreen" id="btnFullscreen" onclick="toggleFullscreen()" title="Toggle Full Screen Video">⛶ Full Screen</button>
-                            <button class="btn" id="btnReconnectStream" onclick="reconnectStream()">🔄 Reconnect</button>
-                            <a href="https://camerastreamingsite-frontend.vercel.app/?role=broadcaster" target="_blank" class="btn purple">📹 Broadcast Webcam ↗</a>
+                            <button class="btn danger" id="btnStreamAlarm" onclick="quickToggleBuzzer()" title="Trigger / Mute Buzzer Alarm">ðŸš¨ Buzzer: OFF</button>
+                            <button class="btn btn-fullscreen" id="btnFullscreen" onclick="toggleFullscreen()" title="Toggle Full Screen Video">â›¶ Full Screen</button>
+                            <button class="btn" id="btnReconnectStream" onclick="reconnectStream()">ðŸ”„ Reconnect</button>
+                            <a href="https://camerastreamingsite-frontend.vercel.app/?role=broadcaster" target="_blank" class="btn purple">ðŸ“¹ Broadcast Webcam â†—</a>
                         </div>
                     </div>
 
@@ -1081,8 +1081,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                         <div class="footage-overlay-top">
                             <span class="live-chip"><span class="live-dot"></span> LIVE SURVEILLANCE</span>
                             <div style="display:flex; align-items:center; gap:6px;">
-                                <span class="helmet-live-badge badge-amber" id="liveHelmetBadge">🪖 AI SCANNING...</span>
-                                <button onclick="toggleFullscreen()" style="pointer-events:auto; background:rgba(0,0,0,0.65); border:1px solid rgba(255,255,255,0.25); color:#fff; border-radius:6px; padding:3px 8px; font-size:12px; cursor:pointer;" title="Full Screen">⛶</button>
+                                <span class="helmet-live-badge badge-amber" id="liveHelmetBadge">ðŸª– AI SCANNING...</span>
+                                <button onclick="toggleFullscreen()" style="pointer-events:auto; background:rgba(0,0,0,0.65); border:1px solid rgba(255,255,255,0.25); color:#fff; border-radius:6px; padding:3px 8px; font-size:12px; cursor:pointer;" title="Full Screen">â›¶</button>
                             </div>
                         </div>
 
@@ -1107,7 +1107,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                     <div class="ai-inspection-bar">
                         <div class="ai-inspection-header">
                             <div style="display:flex; align-items:center; gap:8px;">
-                                <span style="font-size:14px; font-weight:800; color:var(--cyan);">🪖 AI HELMET RECOGNITION</span>
+                                <span style="font-size:14px; font-weight:800; color:var(--cyan);">ðŸª– AI HELMET RECOGNITION</span>
                                 <span id="aiEngineBadge" class="badge badge-cyan" style="font-size:10px; padding:3px 8px;">YOLOv8 AI</span>
                             </div>
                             <span id="aiFpsBadge" style="font-size:11px; font-family:var(--font-mono); color:var(--text-muted);">AI: -- FPS</span>
@@ -1136,11 +1136,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                         <!-- Two Clear Action Options with Proper Green & Red Colors -->
                         <div class="ai-actions-row">
                             <button class="btn-ai-action action-helmet" onclick="setDetectionState(1)">
-                                <span>🪖 HELMET DETECTED</span>
+                                <span>ðŸª– HELMET DETECTED</span>
                                 <span class="action-sub">Open Gate & Authorize Entry (Green)</span>
                             </button>
                             <button class="btn-ai-action action-no-helmet" onclick="setDetectionState(0)">
-                                <span>⚠️ NO HELMET DETECTED</span>
+                                <span>âš ï¸ NO HELMET DETECTED</span>
                                 <span class="action-sub">Lock Gate & Trigger Alarm (Red)</span>
                             </button>
                         </div>
@@ -1149,30 +1149,30 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                     <!-- Direct Links & Server Status Strip -->
                     <div class="links-strip">
                         <div>
-                            <span>🌐 <b>Frontend:</b> <a href="https://camerastreamingsite-frontend.vercel.app" target="_blank">camerastreamingsite-frontend.vercel.app ↗</a></span>
-                            <span style="margin-left: 12px;">⚡ <b>Backend:</b> <a href="https://camerastreamingsite.onrender.com" target="_blank">camerastreamingsite.onrender.com ↗</a></span>
+                            <span>ðŸŒ <b>Frontend:</b> <a href="https://camerastreamingsite-frontend.vercel.app" target="_blank">camerastreamingsite-frontend.vercel.app â†—</a></span>
+                            <span style="margin-left: 12px;">âš¡ <b>Backend:</b> <a href="https://camerastreamingsite.onrender.com" target="_blank">camerastreamingsite.onrender.com â†—</a></span>
                         </div>
-                        <span id="renderStatusBadge" style="color:var(--text-muted); font-size:11px;">● Checking Render...</span>
+                        <span id="renderStatusBadge" style="color:var(--text-muted); font-size:11px;">â— Checking Render...</span>
                     </div>
                 </section>
 
                 <!-- Dedicated Serial Monitor Messenger (Mobile & Desktop Friendly) -->
                 <section class="panel messenger-panel">
                     <div class="panel-header">
-                        <h2 class="panel-title" style="color:var(--cyan);">💬 Send Message to ESP32 Serial Monitor</h2>
+                        <h2 class="panel-title" style="color:var(--cyan);">ðŸ’¬ Send Message to ESP32 Serial Monitor</h2>
                         <div style="font-size:12px; color:var(--text-muted);">Baud: 115200</div>
                     </div>
                     <div class="messenger-input-row">
                         <input type="text" id="serialInput" class="msg-input" placeholder="Type message to print on Arduino Serial Monitor (e.g. 'Driver Alert', 'Gate Open')...">
-                        <button class="btn primary" onclick="sendSerialText()">Send to Serial ✈</button>
+                        <button class="btn primary" onclick="sendSerialText()">Send to Serial âœˆ</button>
                     </div>
                     <div class="preset-chips">
                         <span style="font-size:11px; font-weight:700; color:var(--text-muted);">QUICK PRESETS:</span>
-                        <span class="chip" onclick="quickSend('HELMET ON - SAFE TO PROCEED')">⛑ Helmet On</span>
-                        <span class="chip" onclick="quickSend('VIOLATION: NO HELMET DETECTED')">⚠ No Helmet</span>
-                        <span class="chip" onclick="quickSend('MANUAL GATE OPEN COMMAND')">🚪 Open Gate</span>
-                        <span class="chip" onclick="quickSend('BUZZER ALERT TRIGGERED')">🔔 Buzzer Alert</span>
-                        <span class="chip" onclick="quickSend('SYSTEM STATUS: HEALTHY')">✓ System OK</span>
+                        <span class="chip" onclick="quickSend('HELMET ON - SAFE TO PROCEED')">â›‘ Helmet On</span>
+                        <span class="chip" onclick="quickSend('VIOLATION: NO HELMET DETECTED')">âš  No Helmet</span>
+                        <span class="chip" onclick="quickSend('MANUAL GATE OPEN COMMAND')">ðŸšª Open Gate</span>
+                        <span class="chip" onclick="quickSend('BUZZER ALERT TRIGGERED')">ðŸ”” Buzzer Alert</span>
+                        <span class="chip" onclick="quickSend('SYSTEM STATUS: HEALTHY')">âœ“ System OK</span>
                     </div>
                     <div id="sentBanner" style="display:none; margin-top:10px; padding:8px 12px; border-radius:6px; background:#064e3b; color:#6ee7b7; font-size:12px;"></div>
                 </section>
@@ -1183,12 +1183,12 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 <!-- Hardware Actuator Controls -->
                 <section class="panel">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-                        <h2 class="panel-title" style="margin:0;">⚙️ Device Controls</h2>
-                        <button class="btn" style="padding:4px 10px; font-size:11px;" onclick="sendCmd('/auto')">🔄 Resume Auto</button>
+                        <h2 class="panel-title" style="margin:0;">âš™ï¸ Device Controls</h2>
+                        <button class="btn" style="padding:4px 10px; font-size:11px;" onclick="sendCmd('/auto')">ðŸ”„ Resume Auto</button>
                     </div>
 
                     <div class="ctrl-row">
-                        <span class="ctrl-label">🚪 Model Gate / Servo</span>
+                        <span class="ctrl-label">ðŸšª Model Gate / Servo</span>
                         <div class="btn-group">
                             <button class="btn primary" onclick="sendCmd('/open')">Open</button>
                             <button class="btn" onclick="sendCmd('/close')">Close</button>
@@ -1197,17 +1197,17 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
 
                     <div class="ctrl-row" style="background: rgba(239, 68, 68, 0.08); padding: 12px; border-radius: var(--radius-sm); border: 1px solid rgba(239, 68, 68, 0.25);">
                         <div>
-                            <span class="ctrl-label" style="color: var(--red); font-weight: 800;">🚨 Buzzer & Audio Alarm</span>
+                            <span class="ctrl-label" style="color: var(--red); font-weight: 800;">ðŸš¨ Buzzer & Audio Alarm</span>
                             <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;" id="buzzerStateLabel">Status: OFF</div>
                         </div>
                         <div class="btn-group">
-                            <button class="btn danger" id="btnBuzzerOn" onclick="toggleBuzzerAlarm(true)">🔔 Alarm ON</button>
-                            <button class="btn" id="btnBuzzerOff" onclick="toggleBuzzerAlarm(false)">🔇 Mute / OFF</button>
+                            <button class="btn danger" id="btnBuzzerOn" onclick="toggleBuzzerAlarm(true)">ðŸ”” Alarm ON</button>
+                            <button class="btn" id="btnBuzzerOff" onclick="toggleBuzzerAlarm(false)">ðŸ”‡ Mute / OFF</button>
                         </div>
                     </div>
 
                     <div class="ctrl-row">
-                        <span class="ctrl-label">🔴 Red Warning LED</span>
+                        <span class="ctrl-label">ðŸ”´ Red Warning LED</span>
                         <div class="btn-group">
                             <button class="btn danger" onclick="sendCmd('/led/on')">On</button>
                             <button class="btn" onclick="sendCmd('/led/off')">Off</button>
@@ -1215,7 +1215,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                     </div>
 
                     <div class="ctrl-row">
-                        <span class="ctrl-label">🟢 Green Status LED</span>
+                        <span class="ctrl-label">ðŸŸ¢ Green Status LED</span>
                         <div class="btn-group">
                             <button class="btn success" onclick="sendCmd('/green/on')">On</button>
                             <button class="btn" onclick="sendCmd('/green/off')">Off</button>
@@ -1225,7 +1225,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
 
                 <!-- Live Sensor Readings -->
                 <section class="panel">
-                    <h2 class="panel-title" style="margin-bottom:12px;">📡 Sensor Readings</h2>
+                    <h2 class="panel-title" style="margin-bottom:12px;">ðŸ“¡ Sensor Readings</h2>
                     <div class="ctrl-row">
                         <span class="ctrl-label">Ultrasonic Distance</span>
                         <b id="valDistanceDetail" style="font-family:var(--font-mono); color:var(--cyan);">-- cm</b>
@@ -1246,7 +1246,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
 
                 <!-- Activity Event Log -->
                 <section class="panel">
-                    <h2 class="panel-title" style="margin-bottom:12px;">📋 Activity Log</h2>
+                    <h2 class="panel-title" style="margin-bottom:12px;">ðŸ“‹ Activity Log</h2>
                     <div class="log-box" id="logConsole">
                         <div class="log-entry">Waiting for ESP32 & AI stream events...</div>
                     </div>
@@ -1255,25 +1255,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
         </div>
 
         <footer style="text-align:center; padding:16px 0; font-size:12px; color:var(--text-muted); border-top:1px solid var(--border);">
-            Smart Helmet & Automatic Gate IoT Platform · ESP32 + Real-Time AI Surveillance
+            Smart Helmet & Automatic Gate IoT Platform Â· ESP32 + Real-Time AI Surveillance
         </footer>
     </div>
 
-    <!-- Fullscreen Alert Popup for NO HELMET VIOLATION (Mobile & Laptop Friendly) -->
-    <div id="noHelmetModal" class="modal-backdrop">
-        <div class="alert-modal-card">
-            <div class="alert-modal-icon">⚠️🪖</div>
-            <h2 class="alert-modal-title">NO HELMET DETECTED!</h2>
-            <p class="alert-modal-desc">
-                <b>SAFETY VIOLATION ALERT:</b> Rider is attempting to pass without wearing a safety helmet.<br>
-                <b>Gate Status:</b> <span style="color:#ef4444; font-weight:800;">LOCKED</span> · <b>Buzzer & Alarm:</b> <span style="color:#ef4444; font-weight:800;">ACTIVE</span>
-            </p>
-            <div class="alert-modal-actions">
-                <button class="btn danger" style="padding:10px 20px; font-size:14px;" onclick="dismissAlertModal(true)">🔇 Mute Alarm & Dismiss</button>
-                <button class="btn" style="padding:10px 16px; font-size:14px;" onclick="dismissAlertModal(false)">✕ Close Popup</button>
-            </div>
-        </div>
-    </div>
+    <!-- Popup modal removed per request -->
 
     <!-- Application Script -->
     <script>
@@ -1328,7 +1314,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
             const isFull = !!(document.fullscreenElement || document.webkitFullscreenElement);
             const btn = $('btnFullscreen');
             if (btn) {
-                btn.innerHTML = isFull ? '✕ Exit Full Screen' : '⛶ Full Screen';
+                btn.innerHTML = isFull ? 'âœ• Exit Full Screen' : 'â›¶ Full Screen';
             }
             // Trigger AI canvas resizing immediately
             const rect = $('footageBox').getBoundingClientRect();
@@ -1369,7 +1355,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 const s = await r.json();
 
                 // Connectivity
-                $('connPill').textContent = '● ESP32 ONLINE';
+                $('connPill').textContent = 'â— ESP32 ONLINE';
                 $('connPill').className = 'badge badge-green';
                 $('valEspIp').textContent = s.ip || window.location.hostname;
 
@@ -1388,7 +1374,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 const isOpen = s.gateOpen;
                 $('valGate').textContent = isOpen ? 'OPEN' : 'CLOSED';
                 $('valGate').style.color = isOpen ? 'var(--cyan)' : 'var(--text-muted)';
-                $('subGate').textContent = isOpen ? 'Model Gate Servo (90°)' : 'Model Gate Servo (0°)';
+                $('subGate').textContent = isOpen ? 'Model Gate Servo (90Â°)' : 'Model Gate Servo (0Â°)';
 
                 // Alarm Status & Sound Sync
                 const isAlarm = s.buzzerOn || s.redLedOn;
@@ -1399,20 +1385,16 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
 
                 // Sync Buzzer Buttons & Indicators
                 if ($('buzzerStateLabel')) {
-                    $('buzzerStateLabel').textContent = s.buzzerOn ? 'Status: 🔔 ON (ALARMING)' : 'Status: 🔇 OFF (MUTED)';
+                    $('buzzerStateLabel').textContent = s.buzzerOn ? 'Status: ðŸ”” ON (ALARMING)' : 'Status: ðŸ”‡ OFF (MUTED)';
                     $('buzzerStateLabel').style.color = s.buzzerOn ? 'var(--red)' : 'var(--text-muted)';
                 }
                 if ($('btnStreamAlarm')) {
-                    $('btnStreamAlarm').textContent = s.buzzerOn ? '🚨 Buzzer: ON' : '🔔 Buzzer: OFF';
+                    $('btnStreamAlarm').textContent = s.buzzerOn ? 'ðŸš¨ Buzzer: ON' : 'ðŸ”” Buzzer: OFF';
                     $('btnStreamAlarm').className = s.buzzerOn ? 'btn danger' : 'btn';
                 }
 
-                // Browser Audio Alarm Sync: Play alert sound in browser if buzzer is on
-                if (s.buzzerOn) {
-                    playWebAlarmBeep();
-                } else {
-                    stopWebAlarmBeep();
-                }
+                // Browser web audio alarm muted per user request
+                stopWebAlarmBeep();
 
                 // IR Sensors
                 $('valEntrySensor').textContent = s.entryBlocked ? 'BLOCKED' : 'CLEAR';
@@ -1424,7 +1406,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 updateFlowchartVisualizer(s);
 
             } catch (e) {
-                $('connPill').textContent = '● ESP32 OFFLINE';
+                $('connPill').textContent = 'â— ESP32 OFFLINE';
                 $('connPill').className = 'badge badge-red';
             } finally {
                 isRefreshing = false;
@@ -1456,22 +1438,22 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 $('subNodeAi').textContent = s.vehicleAtEntry ? '(Waiting for AI)' : '(AI Ready)';
             } else if (s.helmetDetected) {
                 nodeAi.className = 'flow-node active-success';
-                $('subNodeAi').textContent = '(Helmet ✓)';
+                $('subNodeAi').textContent = '(Helmet âœ“)';
             } else {
                 nodeAi.className = 'flow-node active-denied';
-                $('subNodeAi').textContent = '(No Helmet ✕)';
+                $('subNodeAi').textContent = '(No Helmet âœ•)';
             }
 
             // 3. Gate Action Step
             if (s.gateOpen) {
                 nodeGate.className = 'flow-node active-success';
-                $('subNodeGate').textContent = '(Gate OPEN 90°)';
+                $('subNodeGate').textContent = '(Gate OPEN 90Â°)';
             } else if (s.detectionKnown && !s.helmetDetected) {
                 nodeGate.className = 'flow-node active-denied';
                 $('subNodeGate').textContent = '(Locked & Alarm)';
             } else {
                 nodeGate.className = 'flow-node';
-                $('subNodeGate').textContent = '(Closed 0°)';
+                $('subNodeGate').textContent = '(Closed 0Â°)';
             }
 
             // 4. Exit Step
@@ -1500,60 +1482,38 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 val.style.color = 'var(--amber)';
                 sub.textContent = 'Camera stream AI inspecting...';
                 if (liveBadge) {
-                    liveBadge.textContent = '🪖 AI SCANNING...';
+                    liveBadge.textContent = 'ðŸª– AI SCANNING...';
                     liveBadge.className = 'helmet-live-badge badge-amber';
                 }
             } else if (isDetected) {
                 card.className = 'metric-card helmet-safe';
-                val.textContent = '🪖 HELMET DETECTED';
-                sub.textContent = 'Safe · Gate Open Authorized';
+                val.textContent = 'ðŸª– HELMET DETECTED';
+                sub.textContent = 'Safe Â· Gate Open Authorized';
                 if (liveBadge) {
-                    liveBadge.textContent = '🪖 HELMET DETECTED (SAFE)';
+                    liveBadge.textContent = 'ðŸª– HELMET DETECTED (SAFE)';
                     liveBadge.className = 'helmet-live-badge badge-green';
                 }
             } else {
                 card.className = 'metric-card helmet-violation';
-                val.textContent = '⚠️ NO HELMET';
-                sub.textContent = 'Violation · Gate Locked & Alarm';
+                val.textContent = 'âš ï¸ NO HELMET';
+                sub.textContent = 'Violation Â· Gate Locked & Alarm';
                 if (liveBadge) {
-                    liveBadge.textContent = '⚠️ NO HELMET (VIOLATION)';
+                    liveBadge.textContent = 'âš ï¸ NO HELMET (VIOLATION)';
                     liveBadge.className = 'helmet-live-badge badge-red';
                 }
-                // Trigger Popup Message on screen + System Notification + Background Alarm
-                showNoHelmetAlertPopup();
+                // Popup modal removed per user request
             }
         }
 
         // ==========================================
-        // No Helmet Popup Modal & Notification Manager
+        // Popup Modal & Notification Manager (Disabled per user request)
         // ==========================================
-        let isModalVisible = false;
-        let lastNotificationTime = 0;
-
         function showNoHelmetAlertPopup() {
-            const modal = $('noHelmetModal');
-            if (modal && !isModalVisible) {
-                isModalVisible = true;
-                modal.classList.add('show');
-                // Haptic vibration on mobile devices (if supported)
-                if (navigator.vibrate) {
-                    navigator.vibrate([300, 150, 300, 150, 500]);
-                }
-            }
-
-            // System OS Level Notification (Shows even when browser is minimized or in background)
-            triggerBackgroundNotification("⚠️ NO HELMET DETECTED!", "Gate locked & alarm sounding. Helmet violation detected.");
+            // Popup disabled
         }
 
-        function dismissAlertModal(muteAlarm) {
-            const modal = $('noHelmetModal');
-            if (modal) {
-                modal.classList.remove('show');
-                isModalVisible = false;
-            }
-            if (muteAlarm) {
-                toggleBuzzerAlarm(false);
-            }
+        function dismissAlertModal() {
+            // Popup disabled
         }
 
         function triggerBackgroundNotification(title, body) {
@@ -1691,7 +1651,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 const r = await fetch(url);
                 const j = await r.json();
                 if (!r.ok) throw Error(j.error || 'Failed');
-                log(val === 1 ? 'Option selected: 🪖 HELMET DETECTED (Gate Open)' : 'Option selected: ⚠️ NO HELMET (Alarm Triggered)');
+                log(val === 1 ? 'Option selected: ðŸª– HELMET DETECTED (Gate Open)' : 'Option selected: âš ï¸ NO HELMET (Alarm Triggered)');
                 updateHelmetCard(true, val === 1);
                 refresh();
             } catch (e) {
@@ -1726,7 +1686,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 if (!r.ok) throw Error(j.error || 'Failed');
 
                 const banner = $('sentBanner');
-                banner.textContent = `✓ Printed to Serial Monitor (${new Date().toLocaleTimeString()}): "${msg}"`;
+                banner.textContent = `âœ“ Printed to Serial Monitor (${new Date().toLocaleTimeString()}): "${msg}"`;
                 banner.style.display = 'block';
                 log(`Printed to Serial: "${msg}"`);
             } catch (e) {
@@ -1804,7 +1764,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
 
             socket.on('disconnect', () => {
                 log('Signaling server disconnected');
-                $('streamHealthBadge').textContent = '⚠️ Stream Disconnected';
+                $('streamHealthBadge').textContent = 'âš ï¸ Stream Disconnected';
                 $('streamHealthBadge').className = 'badge badge-red';
             });
 
@@ -1836,7 +1796,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 } else if (!activeBroadcasterId) {
                     $('connectingOverlay').style.display = 'flex';
                     $('connectingTitle').textContent = 'No Camera Broadcast Active';
-                    $('connectingSub').textContent = 'Click "Broadcast Webcam ↗" above or open CameraStreamingSite to start camera.';
+                    $('connectingSub').textContent = 'Click "Broadcast Webcam â†—" above or open CameraStreamingSite to start camera.';
                 }
             });
 
@@ -1891,7 +1851,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 liveCanvas.style.display = 'none';
                 activeRenderer = 'video';
                 $('connectingOverlay').style.display = 'none';
-                $('streamHealthBadge').textContent = '⚡ WebRTC UDP (< 150ms)';
+                $('streamHealthBadge').textContent = 'âš¡ WebRTC UDP (< 150ms)';
                 $('streamHealthBadge').className = 'badge badge-green';
                 $('feedLabelText').textContent = 'Live WebRTC Zero-Lag Video Feed';
             };
@@ -1954,7 +1914,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                     liveVideo.style.display = 'none';
                     liveCanvas.style.display = 'block';
                     $('connectingOverlay').style.display = 'none';
-                    $('streamHealthBadge').textContent = '⚡ WebSocket Direct';
+                    $('streamHealthBadge').textContent = 'âš¡ WebSocket Direct';
                     $('streamHealthBadge').className = 'badge badge-green';
                 }
 
@@ -2133,8 +2093,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 const boxColor = isHelmet ? '#10b981' : '#ef4444';
                 const fillBg = isHelmet ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.25)';
                 const labelText = isHelmet
-                    ? `🪖 HELMET ${(box.score * 100).toFixed(0)}%`
-                    : `⚠️ NO HELMET ${(box.score * 100).toFixed(0)}%`;
+                    ? `ðŸª– HELMET ${(box.score * 100).toFixed(0)}%`
+                    : `âš ï¸ NO HELMET ${(box.score * 100).toFixed(0)}%`;
 
                 // Box
                 aiCtx.fillStyle = fillBg;
@@ -2214,11 +2174,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 clearTimeout(t);
                 if (res.ok) {
                     const d = await res.json();
-                    badge.textContent = `● Render Online (${d.uptimeSeconds}s up)`;
+                    badge.textContent = `â— Render Online (${d.uptimeSeconds}s up)`;
                     badge.style.color = 'var(--green)';
                 }
             } catch (e) {
-                badge.textContent = '◌ Render waking up...';
+                badge.textContent = 'â—Œ Render waking up...';
                 badge.style.color = 'var(--amber)';
             }
         }
