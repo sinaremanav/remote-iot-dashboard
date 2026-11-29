@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { 
-  Video, Maximize2, RotateCcw, Camera, ExternalLink, 
-  Wifi, ShieldCheck, AlertCircle, RefreshCw 
+import {
+  Video, Maximize2, RotateCcw, Camera, ExternalLink,
+  RefreshCw, ShieldAlert
 } from 'lucide-react';
 
 const CLOUD_BACKEND = 'https://camerastreamingsite.onrender.com';
@@ -18,23 +18,30 @@ const RTC_CONFIG = {
   ]
 };
 
-export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
-  const [streamMode, setStreamMode] = useState('direct'); // 'direct' (WebRTC/WS like ESP32 site), 'portal' (Vercel iframe)
-  const [streamStatus, setStreamStatus] = useState('connecting'); // 'connecting', 'live', 'no-broadcaster', 'disconnected'
+export default function CameraStream({
+  doubleSpace = true,
+  onToggleSpace,
+  onAiUpdate,
+  onAiDetection
+}) {
+  const [streamMode, setStreamMode] = useState('direct'); // 'direct' | 'portal'
+  const [streamStatus, setStreamStatus] = useState('connecting'); // 'connecting' | 'live' | 'no-broadcaster' | 'disconnected'
   const [protocolLabel, setProtocolLabel] = useState('Connecting...');
   const [resolution, setResolution] = useState('1280x720');
-  const [isBroadcasterActive, setIsBroadcasterActive] = useState(false);
+  const [aiStatus, setAiStatus] = useState('Loading YOLOv8...');
+  const [aiFps, setAiFps] = useState('--');
 
   const containerRef = useRef(null);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+  const aiOverlayRef = useRef(null);
 
   const socketRef = useRef(null);
   const pcRef = useRef(null);
   const candidateQueueRef = useRef([]);
-  const activeRendererRef = useRef('none'); // 'video' | 'canvas'
+  const activeRendererRef = useRef('none'); // 'video' | 'canvas' | 'none'
 
-  // Initialize Native WebRTC & WebSocket Stream (Exact Match to ESP32 Firmware Site)
+  // Initialize Native WebRTC & WebSocket Stream (Exact Match to SmartHelmet_ESP32/index.html)
   useEffect(() => {
     if (streamMode !== 'direct') return;
 
@@ -42,6 +49,72 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
     let pendingFrame = null;
     let isFramePainting = false;
     const frameImgLoader = new Image();
+
+    const requestFeedStream = (socket, broadcasterId, feedId) => {
+      setProtocolLabel('Negotiating WebRTC (< 150ms)...');
+      socket.emit('request-feed', { broadcasterId, feedId });
+    };
+
+    const handleOffer = async (socket, broadcasterId, feedId, sdp) => {
+      if (pcRef.current) {
+        pcRef.current.close();
+      }
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      pcRef.current = pc;
+
+      pc.ontrack = (event) => {
+        if (!isMounted) return;
+        const stream = event.streams[0] || new MediaStream([event.track]);
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+        if (video) {
+          video.srcObject = stream;
+          video.muted = true;
+          video.onloadedmetadata = () => {
+            if (video.videoWidth && video.videoHeight) {
+              setResolution(`${video.videoWidth}x${video.videoHeight}`);
+            }
+          };
+          video.play().catch(() => {});
+          video.style.display = 'block';
+          if (canvas) canvas.style.display = 'none';
+          activeRendererRef.current = 'video';
+          setStreamStatus('live');
+          setProtocolLabel('WebRTC UDP (< 150ms)');
+        }
+      };
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          socket.emit('ice-candidate', {
+            targetId: broadcasterId,
+            feedId,
+            candidate: event.candidate
+          });
+        }
+      };
+
+      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+
+      for (const cand of candidateQueueRef.current) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(cand));
+        } catch (e) {
+          console.warn('Queued ICE error:', e);
+        }
+      }
+      candidateQueueRef.current = [];
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      socket.emit('webrtc-answer', {
+        targetId: broadcasterId,
+        feedId,
+        sdp: pc.localDescription
+      });
+    };
 
     const connectStream = () => {
       setStreamStatus('connecting');
@@ -62,8 +135,9 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
           roomId: ROOM_ID,
           role: 'viewer',
           password: ROOM_PASSWORD,
-          clientInfo: { label: 'Remote IoT Dashboard React' }
+          clientInfo: { label: 'Remote IoT Dashboard' }
         }, (res) => {
+          if (!isMounted) return;
           if (res?.broadcasters?.length > 0) {
             const b = res.broadcasters[0];
             if (b.feeds?.length > 0) {
@@ -85,13 +159,11 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
       socket.on('active-broadcasters', ({ broadcasters }) => {
         if (!isMounted) return;
         if (broadcasters && broadcasters.length > 0) {
-          setIsBroadcasterActive(true);
           const b = broadcasters[0];
           if (b.feeds && b.feeds.length > 0) {
             requestFeedStream(socket, b.broadcasterId, b.feeds[0].feedId);
           }
         } else {
-          setIsBroadcasterActive(false);
           setStreamStatus('no-broadcaster');
           setProtocolLabel('No Broadcaster Active');
         }
@@ -99,18 +171,29 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
 
       socket.on('broadcaster-joined', ({ broadcasterId, feeds }) => {
         if (!isMounted) return;
-        setIsBroadcasterActive(true);
         if (feeds && feeds.length > 0) {
           requestFeedStream(socket, broadcasterId, feeds[0].feedId);
         }
       });
 
+      socket.on('broadcaster-updated', ({ broadcasterId, feeds }) => {
+        if (!isMounted) return;
+        if (feeds && feeds.length > 0) {
+          requestFeedStream(socket, broadcasterId, feeds[0].feedId);
+        }
+      });
+
+      socket.on('broadcaster-left', () => {
+        if (!isMounted) return;
+        activeRendererRef.current = 'none';
+        setStreamStatus('no-broadcaster');
+        setProtocolLabel('Broadcaster Offline');
+      });
+
       socket.on('webrtc-offer', async (data) => {
         if (!isMounted) return;
         const bId = data.broadcasterId || data.senderId;
-        const fId = data.feedId;
-        const sdp = data.sdp;
-        await handleOffer(socket, bId, fId, sdp);
+        await handleOffer(socket, bId, data.feedId, data.sdp);
       });
 
       socket.on('ice-candidate', async (data) => {
@@ -128,13 +211,12 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
         }
       });
 
-      // WebSocket Frame Dropping Fallback
-      socket.on('video-frame', ({ feedId, frame }) => {
+      // WebSocket Frame Dropping Fallback (Zero Lag)
+      socket.on('video-frame', ({ frame }) => {
         if (!isMounted) return;
-        if (activeRendererRef.current === 'video' && videoRef.current && videoRef.current.videoWidth > 0) {
+        if (activeRendererRef.current === 'video' && videoRef.current?.videoWidth > 0) {
           return;
         }
-
         if (isFramePainting) {
           pendingFrame = frame;
           return;
@@ -172,71 +254,6 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
       });
     };
 
-    const requestFeedStream = (socket, broadcasterId, feedId) => {
-      setProtocolLabel('Negotiating WebRTC (< 150ms)...');
-      socket.emit('request-feed', { broadcasterId, feedId });
-    };
-
-    const handleOffer = async (socket, broadcasterId, feedId, sdp) => {
-      if (pcRef.current) {
-        pcRef.current.close();
-      }
-
-      const pc = new RTCPeerConnection(RTC_CONFIG);
-      pcRef.current = pc;
-
-      pc.ontrack = (event) => {
-        if (!isMounted) return;
-        const stream = event.streams[0] || new MediaStream([event.track]);
-        const video = videoRef.current;
-        const canvas = canvasRef.current;
-        if (video) {
-          video.srcObject = stream;
-          video.muted = true;
-          video.play().catch(() => {});
-          video.style.display = 'block';
-          if (canvas) canvas.style.display = 'none';
-          activeRendererRef.current = 'video';
-          setStreamStatus('live');
-          setProtocolLabel('WebRTC UDP (< 150ms)');
-          if (video.videoWidth) {
-            setResolution(`${video.videoWidth}x${video.videoHeight}`);
-          }
-        }
-      };
-
-      pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          socket.emit('ice-candidate', {
-            targetId: broadcasterId,
-            feedId,
-            candidate: event.candidate
-          });
-        }
-      };
-
-      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-
-      // Flush queued candidates
-      for (const cand of candidateQueueRef.current) {
-        try {
-          await pc.addIceCandidate(new RTCIceCandidate(cand));
-        } catch (e) {
-          console.warn('Queued ICE candidate error:', e);
-        }
-      }
-      candidateQueueRef.current = [];
-
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-
-      socket.emit('webrtc-answer', {
-        targetId: broadcasterId,
-        feedId,
-        sdp: pc.localDescription
-      });
-    };
-
     connectStream();
 
     return () => {
@@ -252,6 +269,213 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
     };
   }, [streamMode]);
 
+  // In-Browser YOLOv8 AI Helmet Detection Loop (Matches SmartHelmet_ESP32/index.html)
+  useEffect(() => {
+    if (streamMode !== 'direct') return;
+
+    let isMounted = true;
+    let aiSession = null;
+    let isInferring = false;
+    let intervalId = null;
+    let frameCount = 0;
+    let lastFpsCheck = Date.now();
+    let lastHardwareSyncTime = 0;
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = 640;
+    offscreen.height = 640;
+    const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
+
+    const drawBoxes = (boxes) => {
+      const overlay = aiOverlayRef.current;
+      const container = containerRef.current;
+      if (!overlay || !container) return;
+
+      const rect = container.getBoundingClientRect();
+      if (overlay.width !== rect.width || overlay.height !== rect.height) {
+        overlay.width = rect.width;
+        overlay.height = rect.height;
+      }
+
+      const ctx = overlay.getContext('2d');
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+      const sourceEl = (activeRendererRef.current === 'video' && videoRef.current?.videoWidth > 0)
+        ? videoRef.current
+        : canvasRef.current;
+
+      const srcW = (sourceEl && (sourceEl.videoWidth || sourceEl.width)) || 640;
+      const srcH = (sourceEl && (sourceEl.videoHeight || sourceEl.height)) || 360;
+
+      const scale = Math.min(rect.width / srcW, rect.height / srcH);
+      const displayedW = srcW * scale;
+      const displayedH = srcH * scale;
+      const offsetX = (rect.width - displayedW) / 2;
+      const offsetY = (rect.height - displayedH) / 2;
+
+      let helmetCount = 0;
+      let violationCount = 0;
+
+      boxes.forEach((box) => {
+        const isHelmet = box.clsId === 0;
+        if (isHelmet) helmetCount++;
+        else violationCount++;
+
+        const bx = offsetX + (box.x / 640) * displayedW;
+        const by = offsetY + (box.y / 640) * displayedH;
+        const bw = (box.w / 640) * displayedW;
+        const bh = (box.h / 640) * displayedH;
+
+        const boxColor = isHelmet ? '#10b981' : '#ef4444';
+        const fillBg = isHelmet ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.25)';
+        const labelText = isHelmet
+          ? `HELMET ${(box.score * 100).toFixed(0)}%`
+          : `NO HELMET ${(box.score * 100).toFixed(0)}%`;
+
+        ctx.fillStyle = fillBg;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = boxColor;
+        ctx.strokeRect(bx, by, bw, bh);
+
+        ctx.font = 'bold 12px "JetBrains Mono", monospace';
+        const textWidth = ctx.measureText(labelText).width;
+        const tagY = Math.max(0, by - 22);
+        ctx.fillStyle = boxColor;
+        ctx.fillRect(bx, tagY, textWidth + 10, 22);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(labelText, bx + 5, tagY + 15);
+      });
+
+      const total = helmetCount + violationCount;
+      const compliance = total > 0 ? Math.round((helmetCount / total) * 100) : 100;
+      const safetyStatus = violationCount > 0 ? 'VIOLATION' : helmetCount > 0 ? 'SAFE' : 'SCANNING';
+
+      if (onAiUpdate) {
+        onAiUpdate({ helmetCount, violationCount, compliance, safetyStatus });
+      }
+
+      const now = Date.now();
+      if (onAiDetection && (violationCount > 0 || helmetCount > 0) && now - lastHardwareSyncTime > 2500) {
+        lastHardwareSyncTime = now;
+        onAiDetection(violationCount === 0);
+      }
+    };
+
+    const runInference = async () => {
+      if (!aiSession || isInferring || !isMounted) return;
+
+      const sourceEl = (activeRendererRef.current === 'video' && videoRef.current?.videoWidth > 0)
+        ? videoRef.current
+        : (activeRendererRef.current === 'canvas' && canvasRef.current?.width > 0)
+        ? canvasRef.current
+        : null;
+
+      if (!sourceEl) return;
+      isInferring = true;
+
+      try {
+        const ort = window.ort;
+        offCtx.drawImage(sourceEl, 0, 0, 640, 640);
+        const imgData = offCtx.getImageData(0, 0, 640, 640);
+        const pixels = imgData.data;
+
+        const float32Data = new Float32Array(3 * 640 * 640);
+        const channelSize = 640 * 640;
+        for (let i = 0; i < channelSize; i++) {
+          const pIdx = i * 4;
+          float32Data[i] = pixels[pIdx] / 255.0;
+          float32Data[i + channelSize] = pixels[pIdx + 1] / 255.0;
+          float32Data[i + channelSize * 2] = pixels[pIdx + 2] / 255.0;
+        }
+
+        const inputTensor = new ort.Tensor('float32', float32Data, [1, 3, 640, 640]);
+        const inputName = aiSession.inputNames[0];
+        const outputMap = await aiSession.run({ [inputName]: inputTensor });
+        const outputTensor = outputMap[aiSession.outputNames[0]];
+        const outData = outputTensor.data;
+
+        const numAnchors = 8400;
+        const confThresh = 0.40;
+        const boxes = [];
+
+        for (let col = 0; col < numAnchors; col++) {
+          const s0 = outData[4 * numAnchors + col];
+          const s1 = outData[5 * numAnchors + col];
+          const clsId = s0 > s1 ? 0 : 1;
+          const score = s0 > s1 ? s0 : s1;
+
+          if (score >= confThresh) {
+            const xc = outData[0 * numAnchors + col];
+            const yc = outData[1 * numAnchors + col];
+            const w = outData[2 * numAnchors + col];
+            const h = outData[3 * numAnchors + col];
+            boxes.push({ clsId, score, x: xc - w / 2, y: yc - h / 2, w, h });
+          }
+        }
+
+        boxes.sort((a, b) => b.score - a.score);
+        const nmsBoxes = [];
+        const active = new Array(boxes.length).fill(true);
+        for (let i = 0; i < boxes.length; i++) {
+          if (!active[i]) continue;
+          nmsBoxes.push(boxes[i]);
+          for (let j = i + 1; j < boxes.length; j++) {
+            if (!active[j]) continue;
+            const x1 = Math.max(boxes[i].x, boxes[j].x);
+            const y1 = Math.max(boxes[i].y, boxes[j].y);
+            const x2 = Math.min(boxes[i].x + boxes[i].w, boxes[j].x + boxes[j].w);
+            const y2 = Math.min(boxes[i].y + boxes[i].h, boxes[j].y + boxes[j].h);
+            const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+            const union = (boxes[i].w * boxes[i].h) + (boxes[j].w * boxes[j].h) - inter;
+            if (union > 0 && inter / union > 0.45) active[j] = false;
+          }
+        }
+
+        drawBoxes(nmsBoxes);
+
+        frameCount++;
+        const now = Date.now();
+        if (now - lastFpsCheck >= 1000) {
+          setAiFps(`${frameCount}`);
+          frameCount = 0;
+          lastFpsCheck = now;
+        }
+      } catch (err) {
+        console.warn('AI inference error:', err);
+      } finally {
+        isInferring = false;
+      }
+    };
+
+    const initAI = async () => {
+      if (typeof window.ort === 'undefined') {
+        setAiStatus('AI CDN Standby');
+        return;
+      }
+      try {
+        setAiStatus('Loading YOLOv8...');
+        window.ort.env.wasm.numThreads = 1;
+        window.ort.env.wasm.simd = true;
+        const modelUrl = `${CLOUD_FRONTEND}/models/best.onnx`;
+        aiSession = await window.ort.InferenceSession.create(modelUrl, { executionProviders: ['wasm'] });
+        if (!isMounted) return;
+        setAiStatus('YOLOv8 ACTIVE');
+        intervalId = setInterval(runInference, 140);
+      } catch (err) {
+        console.warn('YOLOv8 load fallback:', err);
+        if (isMounted) setAiStatus('AI Cloud Bridge');
+      }
+    };
+
+    initAI();
+
+    return () => {
+      isMounted = false;
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [streamMode, onAiUpdate, onAiDetection]);
+
   const handleReconnect = () => {
     if (pcRef.current) {
       pcRef.current.close();
@@ -262,8 +486,7 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
       socketRef.current = null;
     }
     setStreamStatus('connecting');
-    setProtocolLabel('Reconnecting stream...');
-    // Toggle mode momentarily to retrigger effect
+    setProtocolLabel('Reconnecting...');
     setStreamMode('portal');
     setTimeout(() => setStreamMode('direct'), 100);
   };
@@ -279,32 +502,35 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
   };
 
   return (
-    <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 md:p-6 shadow-2xl relative overflow-hidden space-y-5">
+    <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-4 md:p-5 shadow-2xl relative overflow-hidden space-y-4">
       {/* Header with Camera Details & Mode Selectors */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-2xl text-rose-400">
+          <div className="p-2 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400">
             <Video className="w-5 h-5 animate-pulse" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="relative flex h-2.5 w-2.5">
+              <span className="relative flex h-2 w-2">
                 <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${
                   streamStatus === 'live' ? 'bg-emerald-400 opacity-75' : 'bg-rose-400 opacity-75'
                 }`} />
-                <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${
                   streamStatus === 'live' ? 'bg-emerald-500' : 'bg-rose-500'
                 }`} />
               </span>
-              <span className="text-xs uppercase tracking-widest font-mono text-rose-400 font-bold">
+              <span className="text-[11px] uppercase tracking-widest font-mono text-rose-400 font-bold">
                 {streamStatus === 'live' ? 'LIVE SURVEILLANCE FEED' : 'CAMERA SURVEILLANCE'}
               </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-mono">
+                {aiStatus} {aiFps !== '--' ? `• ${aiFps} FPS` : ''}
+              </span>
             </div>
-            <h2 className="text-lg md:text-xl font-bold tracking-tight text-white flex items-center gap-2 mt-0.5">
+            <h2 className="text-base md:text-lg font-bold tracking-tight text-white flex items-center gap-2 mt-0.5">
               CAM-01 Entrance Barrier Footage
-              <span className={`text-xs px-2.5 py-0.5 rounded-full font-mono border ${
-                streamStatus === 'live' 
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' 
+              <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono border ${
+                streamStatus === 'live'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
                   : 'bg-slate-900 border-slate-700 text-cyan-300'
               }`}>
                 {protocolLabel}
@@ -315,27 +541,24 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
 
         {/* Video Mode & Action Toolbar */}
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Engine Selector */}
           <div className="bg-slate-900 border border-slate-700/80 rounded-xl p-1 flex items-center gap-1">
             <button
               onClick={() => setStreamMode('direct')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                 streamMode === 'direct'
-                  ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-sm'
+                  ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
-              title="Native Zero-Latency WebRTC Stream (Matches ESP32 Site)"
             >
-              Direct Stream (WebRTC)
+              Direct Stream
             </button>
             <button
               onClick={() => setStreamMode('portal')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
                 streamMode === 'portal'
-                  ? 'bg-purple-500/20 text-purple-400 border border-purple-500/40 shadow-sm'
+                  ? 'bg-purple-500/20 text-purple-400 border border-purple-500/40'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
-              title="Embedded Cloud Portal Frame"
             >
               Cloud Portal
             </button>
@@ -344,18 +567,16 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
           {onToggleSpace && (
             <button
               onClick={onToggleSpace}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
-              title="Toggle Double Viewport Space"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
             >
               <Maximize2 className="w-3.5 h-3.5 text-cyan-400" />
-              {doubleSpace ? 'Double Space (580px)' : 'Standard (400px)'}
+              {doubleSpace ? 'Double Space' : 'Standard'}
             </button>
           )}
 
           <button
             onClick={toggleFullscreen}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
-            title="Full Screen Video"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
           >
             <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
             Full Screen
@@ -363,8 +584,7 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
 
           <button
             onClick={handleReconnect}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
-            title="Reconnect Live Video Stream"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
           >
             <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
             Reconnect
@@ -374,7 +594,7 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
             href={`${CLOUD_FRONTEND}/?role=broadcaster`}
             target="_blank"
             rel="noopener noreferrer"
-            className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-cyan-600 hover:bg-cyan-500 text-white flex items-center gap-1.5 shadow-md shadow-cyan-600/20 transition-all"
+            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-cyan-600 hover:bg-cyan-500 text-white flex items-center gap-1.5 shadow-md shadow-cyan-600/20 transition-all"
           >
             <Camera className="w-3.5 h-3.5" />
             Broadcast Webcam <ExternalLink className="w-3 h-3" />
@@ -382,15 +602,15 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
         </div>
       </div>
 
-      {/* Main Video Viewport (Exact Look & Feel of ESP32 Website) */}
-      <div 
+      {/* Main Video Viewport (Exact Match to SmartHelmet_ESP32/index.html) */}
+      <div
         ref={containerRef}
-        className={`w-full rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 relative shadow-2xl flex items-center justify-center transition-all duration-300 ${
-          doubleSpace ? 'h-[500px] md:h-[580px]' : 'h-[360px] md:h-[420px]'
+        className={`w-full rounded-2xl overflow-hidden border border-slate-700/80 bg-black relative shadow-2xl flex items-center justify-center transition-all duration-300 ${
+          doubleSpace ? 'h-[460px] md:h-[560px]' : 'h-[340px] md:h-[400px]'
         }`}
       >
         {/* Floating Top Surveillance Overlay */}
-        <div className="absolute top-4 left-4 z-20 flex items-center gap-2">
+        <div className="absolute top-3.5 left-3.5 z-30 flex items-center gap-2 pointer-events-none">
           <div className="px-2.5 py-1 rounded-md bg-black/75 backdrop-blur-md border border-slate-700/60 text-xs font-mono font-bold flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
             <span className="text-white">LIVE</span>
@@ -401,7 +621,7 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
         </div>
 
         {/* Floating Bottom Telemetry Overlay */}
-        <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2 flex-wrap">
+        <div className="absolute bottom-3.5 left-3.5 z-30 flex items-center gap-2 flex-wrap pointer-events-none">
           <span className="px-2.5 py-1 rounded-md bg-black/75 backdrop-blur-md border border-slate-700/60 text-[11px] font-mono text-slate-300">
             {resolution}
           </span>
@@ -413,7 +633,7 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
           </span>
         </div>
 
-        {/* MODE 1: Direct WebRTC / Canvas Video Element (Exact Match to ESP32 Firmware) */}
+        {/* MODE 1: Direct WebRTC / Canvas Video Element + AI Overlay Canvas */}
         {streamMode === 'direct' && (
           <>
             <video
@@ -429,14 +649,17 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
               className="w-full h-full object-contain bg-black z-10"
               style={{ display: 'none' }}
             />
+            <canvas
+              ref={aiOverlayRef}
+              className="absolute inset-0 w-full h-full pointer-events-none z-20"
+            />
 
-            {/* Standby & Connecting Overlay (Identical to ESP32 Site) */}
             {streamStatus !== 'live' && (
-              <div className="absolute inset-0 z-10 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center space-y-4">
+              <div className="absolute inset-0 z-20 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center space-y-4">
                 <div className="w-14 h-14 rounded-full border-4 border-cyan-500/20 border-t-cyan-500 animate-spin flex items-center justify-center">
                   <Video className="w-6 h-6 text-cyan-400 animate-pulse" />
                 </div>
-                
+
                 <div className="space-y-1">
                   <h3 className="text-base md:text-lg font-bold text-white">
                     {streamStatus === 'connecting'
@@ -447,7 +670,7 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
                   </h3>
                   <p className="text-xs text-slate-400 max-w-md">
                     {streamStatus === 'no-broadcaster'
-                      ? 'Click the button below to turn on your laptop/phone webcam as the security camera for this gate.'
+                      ? 'Click "Start Broadcaster Webcam" below or open camerastreamingsite-frontend.vercel.app/?role=broadcaster to stream your camera.'
                       : 'Negotiating direct zero-latency WebRTC stream with camerastreamingsite.onrender.com...'}
                   </p>
                 </div>
@@ -474,10 +697,10 @@ export default function CameraStream({ doubleSpace = true, onToggleSpace }) {
           </>
         )}
 
-        {/* MODE 2: Cloud Portal Embedded Frame */}
+        {/* MODE 2: Cloud Portal Embedded Frame (Clean Embedded View) */}
         {streamMode === 'portal' && (
           <iframe
-            src={`${CLOUD_FRONTEND}/?role=viewer`}
+            src={`${CLOUD_FRONTEND}/?role=viewer&embedded=1`}
             title="Cloud Camera Portal"
             className="w-full h-full border-0 z-10"
             allow="camera; microphone; display-capture; autoplay"

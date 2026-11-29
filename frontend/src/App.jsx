@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Activity, ShieldAlert, Wifi, WifiOff, Radio, Gauge, 
   DoorClosed, DoorOpen, Bell, BellOff, Lightbulb, RefreshCw, 
@@ -44,10 +44,18 @@ export default function App() {
   const [localPingResult, setLocalPingResult] = useState(null);
   const [isPinging, setIsPinging] = useState(false);
 
-  // Video Streaming State
-  const [streamRole, setStreamRole] = useState('viewer');
-  const [streamRefreshKey, setStreamRefreshKey] = useState(0);
+  // Video Streaming & AI Detection State
   const [videoDoubleSpace, setVideoDoubleSpace] = useState(true);
+  const [aiStats, setAiStats] = useState({
+    helmetCount: 0,
+    violationCount: 0,
+    compliance: 100,
+    safetyStatus: 'SCANNING'
+  });
+
+  const handleAiUpdate = useCallback((stats) => {
+    setAiStats(stats);
+  }, []);
 
   const showToast = (msg, type = 'info') => {
     setToastMessage({ msg, type, id: Date.now() });
@@ -227,16 +235,62 @@ export default function App() {
     }
   };
 
+  const handleAiDetection = useCallback((isHelmetSafe) => {
+    const cmd = isHelmetSafe ? 'HELMET_APPROVED' : 'HELMET_DENIED';
+    const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://remote-iot-dashboard.onrender.com';
+    setDeviceState(prev => ({
+      ...prev,
+      helmet_status: isHelmetSafe ? 'HELMET' : 'NO_HELMET',
+      gate_state: isHelmetSafe ? 'OPEN' : 'CLOSED',
+      green_led_state: isHelmetSafe,
+      red_led_state: !isHelmetSafe,
+      buzzer_state: !isHelmetSafe
+    }));
+    if (socket && socket.connected) {
+      socket.emit('dispatch_command', { command: cmd, payload: { helmet: isHelmetSafe } });
+    }
+    fetch(`${BACKEND_URL}/api/esp32/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd, payload: { helmet: isHelmetSafe } })
+    }).catch(() => {});
+  }, []);
+
   const renderSurveillanceSection = () => (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Real-Time Live Camera Surveillance Footage (WebRTC Zero-Lag Engine - Exact Match to ESP32 Site) */}
       <CameraStream 
         doubleSpace={videoDoubleSpace} 
-        onToggleSpace={() => setVideoDoubleSpace(!videoDoubleSpace)} 
+        onToggleSpace={() => setVideoDoubleSpace(!videoDoubleSpace)}
+        onAiUpdate={handleAiUpdate}
+        onAiDetection={handleAiDetection}
       />
 
       {/* PROPER HELMET DETECTION STATUS & ACTIONS DIRECTLY BELOW VIDEO */}
-      <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 md:p-6 shadow-2xl space-y-4">
+      <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-4 md:p-5 shadow-2xl space-y-4">
+        {/* AI Statistics Row (Matches SmartHelmet_ESP32/index.html) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">HELMETS</div>
+            <div className="text-xl font-extrabold font-mono text-emerald-400 mt-0.5">{aiStats.helmetCount}</div>
+          </div>
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">NO HELMET</div>
+            <div className="text-xl font-extrabold font-mono text-rose-400 mt-0.5">{aiStats.violationCount}</div>
+          </div>
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">COMPLIANCE</div>
+            <div className="text-xl font-extrabold font-mono text-amber-400 mt-0.5">{aiStats.compliance}%</div>
+          </div>
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">SAFETY STATUS</div>
+            <div className={`text-sm font-extrabold font-mono mt-1.5 ${
+              aiStats.safetyStatus === 'SAFE' ? 'text-emerald-400' : aiStats.safetyStatus === 'VIOLATION' ? 'text-rose-400' : 'text-cyan-400'
+            }`}>
+              {aiStats.safetyStatus}
+            </div>
+          </div>
+        </div>
         {/* Large Status Display Banner */}
         <div className={`p-5 rounded-2xl border transition-all duration-300 flex flex-col md:flex-row items-center justify-between gap-5 shadow-xl ${
           deviceState.helmet_status === 'HELMET'
@@ -469,7 +523,7 @@ export default function App() {
         </aside>
 
         {/* Dynamic Page Views */}
-        <main className="flex-1 p-6 max-w-7xl mx-auto w-full space-y-6">
+        <main className="flex-1 p-4 md:p-6 max-w-[1600px] mx-auto w-full space-y-6">
           {/* Top 4 KPI Metrics */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Gate KPI */}
@@ -539,59 +593,145 @@ export default function App() {
             </div>
           </div>
 
-          {/* TAB 1: SYSTEM OVERVIEW */}
+          {/* TAB 1: SYSTEM OVERVIEW (2-Column Side-by-Side Layout Matching SmartHelmet_ESP32/index.html) */}
           {activeTab === 'overview' && (
-            <div className="space-y-6">
-              {/* LIVE CAMERA SURVEILLANCE & HELMET STATUS SECTION */}
-              {renderSurveillanceSection()}
-
-              {/* Telemetry Real-time Chart */}
-              <div className="bg-iotDark-800 border border-slate-800 rounded-2xl p-6">
-                <h2 className="text-base font-bold text-white mb-4 flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-cyan-400" /> Live Ultrasonic & Light Telemetry (Streamed from Supabase)
-                </h2>
-                <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={historyData}>
-                      <defs>
-                        <linearGradient id="colorDist" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4}/>
-                          <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.0}/>
-                        </linearGradient>
-                      </defs>
-                      <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
-                      <YAxis stroke="#64748b" fontSize={11} />
-                      <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px' }} />
-                      <Area type="monotone" dataKey="distance" stroke="#06b6d4" fillOpacity={1} fill="url(#colorDist)" name="Distance (cm)" />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              {/* LEFT COLUMN (8/12): LIVE CAMERA SURVEILLANCE FOOTAGE & AI HELMET RECOGNITION */}
+              <div className="xl:col-span-8 space-y-6">
+                {renderSurveillanceSection()}
               </div>
 
-              {/* Quick Actions Panel */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <button
-                  onClick={() => sendCommand('OPEN_GATE')}
-                  className="p-5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 font-bold text-white transition-all shadow-lg shadow-cyan-600/20 flex items-center justify-center gap-3"
-                >
-                  <DoorOpen className="w-5 h-5" /> Open Gate Manually
-                </button>
-                <button
-                  onClick={() => sendCommand('CLOSE_GATE')}
-                  className="p-5 rounded-2xl bg-slate-800 hover:bg-slate-700 font-bold text-slate-200 border border-slate-700 transition-all flex items-center justify-center gap-3"
-                >
-                  <DoorClosed className="w-5 h-5" /> Close Gate
-                </button>
-                <button
-                  onClick={() => sendCommand(deviceState.buzzer_state ? 'BUZZER_OFF' : 'BUZZER_ON')}
-                  className={`p-5 rounded-2xl font-bold transition-all flex items-center justify-center gap-3 border ${
-                    deviceState.buzzer_state 
-                      ? 'bg-red-600 text-white border-red-500 shadow-lg shadow-red-600/20 animate-pulse' 
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                  }`}
-                >
-                  <Bell className="w-5 h-5" /> {deviceState.buzzer_state ? 'Silence Buzzer' : 'Sound Buzzer Alarm'}
-                </button>
+              {/* RIGHT COLUMN (4/12): SIDE-BY-SIDE REMOTE IOT DASHBOARD CONTROLS & TELEMETRY */}
+              <div className="xl:col-span-4 space-y-6">
+                {/* Quick Hardware & Buzzer Controls */}
+                <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 space-y-4 shadow-xl">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <h2 className="text-base font-bold text-white flex items-center gap-2">
+                      <Sliders className="w-4 h-4 text-cyan-400" /> Gate & Alarm Controls
+                    </h2>
+                    <button
+                      onClick={() => sendCommand('SET_AUTO', { auto: !deviceState.auto_mode })}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold font-mono border transition-all ${
+                        deviceState.auto_mode 
+                          ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30' 
+                          : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                      }`}
+                    >
+                      {deviceState.auto_mode ? 'AUTO MODE' : 'MANUAL'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      onClick={() => {
+                        sendCommand('OPEN_GATE');
+                        showToast('Manual Command: Opening Gate', 'success');
+                      }}
+                      className="p-4 rounded-2xl bg-cyan-600 hover:bg-cyan-500 font-bold text-white text-sm transition-all shadow-lg shadow-cyan-600/20 flex flex-col items-center justify-center gap-2 active:scale-95"
+                    >
+                      <DoorOpen className="w-5 h-5" /> Open Gate
+                    </button>
+                    <button
+                      onClick={() => {
+                        sendCommand('CLOSE_GATE');
+                        showToast('Manual Command: Closing Gate', 'info');
+                      }}
+                      className="p-4 rounded-2xl bg-slate-800 hover:bg-slate-700 font-bold text-slate-200 text-sm border border-slate-700 transition-all flex flex-col items-center justify-center gap-2 active:scale-95"
+                    >
+                      <DoorClosed className="w-5 h-5" /> Close Gate
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      const next = !deviceState.buzzer_state;
+                      sendCommand(next ? 'BUZZER_ON' : 'BUZZER_OFF');
+                      showToast(next ? 'Buzzer Siren Activated!' : 'Buzzer Silenced', next ? 'danger' : 'info');
+                    }}
+                    className={`w-full p-4 rounded-2xl font-bold text-sm transition-all flex items-center justify-center gap-3 border active:scale-95 ${
+                      deviceState.buzzer_state 
+                        ? 'bg-red-600 hover:bg-red-500 text-white border-red-500 shadow-lg shadow-red-600/25 animate-pulse' 
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                    }`}
+                  >
+                    {deviceState.buzzer_state ? <BellOff className="w-5 h-5" /> : <Bell className="w-5 h-5 text-rose-400" />}
+                    {deviceState.buzzer_state ? 'Silence Buzzer Alarm (ON)' : 'Sound Buzzer Alarm (OFF)'}
+                  </button>
+
+                  {/* LEDs Quick Row */}
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <button
+                      onClick={() => sendCommand(deviceState.red_led_state ? 'RED_OFF' : 'RED_ON')}
+                      className={`py-2.5 rounded-xl font-bold text-xs border transition-all ${
+                        deviceState.red_led_state
+                          ? 'bg-red-600/90 text-white border-red-500'
+                          : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                      }`}
+                    >
+                      Red LED: {deviceState.red_led_state ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      onClick={() => sendCommand(deviceState.green_led_state ? 'GREEN_OFF' : 'GREEN_ON')}
+                      className={`py-2.5 rounded-xl font-bold text-xs border transition-all ${
+                        deviceState.green_led_state
+                          ? 'bg-emerald-600/90 text-white border-emerald-500'
+                          : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                      }`}
+                    >
+                      Green LED: {deviceState.green_led_state ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Sensor Status Summary */}
+                <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 space-y-3 shadow-xl">
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <Gauge className="w-4 h-4 text-cyan-400" /> Live Hardware Sensors
+                  </h2>
+                  <div className="space-y-2.5 text-xs font-mono">
+                    <div className="flex justify-between items-center p-2.5 bg-slate-900/80 rounded-xl border border-slate-800">
+                      <span className="text-slate-400">Entry IR (GPIO 32)</span>
+                      <span className={`font-bold ${deviceState.entry_ir ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        {deviceState.entry_ir ? 'BLOCKED' : 'CLEAR'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center p-2.5 bg-slate-900/80 rounded-xl border border-slate-800">
+                      <span className="text-slate-400">Exit IR (GPIO 33)</span>
+                      <span className={`font-bold ${deviceState.exit_ir ? 'text-cyan-400' : 'text-emerald-400'}`}>
+                        {deviceState.exit_ir ? 'PASSING' : 'CLEAR'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center p-2.5 bg-slate-900/80 rounded-xl border border-slate-800">
+                      <span className="text-slate-400">Ultrasonic Distance</span>
+                      <span className="font-bold text-cyan-400">
+                        {deviceState.distance_cm >= 0 ? `${deviceState.distance_cm} cm` : 'No Echo'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Telemetry Real-time Chart */}
+                <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                  <h2 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-cyan-400" /> Ultrasonic Telemetry
+                  </h2>
+                  <div className="h-44 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={historyData}>
+                        <defs>
+                          <linearGradient id="colorDist" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.4}/>
+                            <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.0}/>
+                          </linearGradient>
+                        </defs>
+                        <XAxis dataKey="time" stroke="#64748b" fontSize={10} />
+                        <YAxis stroke="#64748b" fontSize={10} />
+                        <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px' }} />
+                        <Area type="monotone" dataKey="distance" stroke="#06b6d4" fillOpacity={1} fill="url(#colorDist)" name="Distance (cm)" />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
               </div>
             </div>
           )}
