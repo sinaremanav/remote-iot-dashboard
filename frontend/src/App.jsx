@@ -375,9 +375,9 @@ export default function App() {
 
               <p className="text-xs text-slate-400 mt-1 max-w-xl">
                 {deviceState.helmet_status === 'HELMET'
-                  ? 'Rider wearing standard safety helmet. Barrier gate commanded to OPEN, green LED active.'
+                  ? 'Rider wearing standard safety helmet. Barrier gate commanded to OPEN (90°), access authorized.'
                   : deviceState.helmet_status === 'NO_HELMET'
-                  ? 'Rider detected WITHOUT required helmet! Gate remains CLOSED, red LED active, buzzer alarmed.'
+                  ? 'Rider detected WITHOUT required helmet! Gate remains strictly CLOSED (0°), buzzer alarmed for 5s.'
                   : 'Position motorcycle at entrance line. Video stream is analyzing for safety helmet compliance.'}
               </p>
             </div>
@@ -509,28 +509,23 @@ export default function App() {
           {deviceState.buzzer_state ? 'Silence Buzzer Alarm (ON)' : 'Sound Buzzer Alarm (OFF)'}
         </button>
 
-        {/* LEDs Quick Row */}
+        {/* System Reset & Mode Strip */}
         <div className="grid grid-cols-2 gap-3 pt-1">
           <button
-            onClick={() => sendCommand(deviceState.red_led_state ? 'RED_OFF' : 'RED_ON')}
-            className={`py-2.5 rounded-xl font-bold text-xs border transition-all ${
-              deviceState.red_led_state
-                ? 'bg-red-600/90 text-white border-red-500'
-                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-            }`}
+            onClick={() => {
+              sendCommand('RESET_HELMET');
+              showToast('Session Reset: Waiting for Vehicle', 'info');
+            }}
+            className="py-2.5 rounded-xl font-bold text-xs border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 transition-all flex items-center justify-center gap-1.5 active:scale-95"
           >
-            Red LED: {deviceState.red_led_state ? 'ON' : 'OFF'}
+            <RotateCcw className="w-3.5 h-3.5 text-cyan-400" /> Reset Session
           </button>
-          <button
-            onClick={() => sendCommand(deviceState.green_led_state ? 'GREEN_OFF' : 'GREEN_ON')}
-            className={`py-2.5 rounded-xl font-bold text-xs border transition-all ${
-              deviceState.green_led_state
-                ? 'bg-emerald-600/90 text-white border-emerald-500'
-                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
-            }`}
-          >
-            Green LED: {deviceState.green_led_state ? 'ON' : 'OFF'}
-          </button>
+          <div className="py-2.5 px-3 rounded-xl font-mono text-[11px] border border-slate-800 bg-slate-950/60 flex items-center justify-between">
+            <span className="text-slate-400">Mode:</span>
+            <span className={deviceState.auto_mode ? 'text-cyan-400 font-bold' : 'text-amber-400 font-bold'}>
+              {deviceState.auto_mode ? 'FLOWCHART' : 'MANUAL'}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -1224,34 +1219,32 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Status Warning LEDs Controller */}
+              {/* Session Reset & Flowchart Mode Manager */}
               <div className="bg-iotDark-800 border border-slate-800 rounded-2xl p-6 space-y-4">
                 <h3 className="font-bold text-white flex items-center gap-2">
-                  <Lightbulb className="w-5 h-5 text-amber-400" /> Physical Status Indicator LEDs
+                  <RotateCcw className="w-5 h-5 text-cyan-400" /> Flowchart State Machine Reset
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Red LED (GPIO 23) indicates barrier lockdown / violation. Green LED (GPIO 22) indicates safety verified & access granted.
+                  Resets the ESP32 state machine back to "Waiting for Vehicle", clears any pending helmet violation or alarm, and closes the gate servo to 0°.
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                   <button
-                    onClick={() => sendCommand(deviceState.red_led_state ? 'RED_OFF' : 'RED_ON')}
-                    className={`py-3 rounded-xl font-bold text-sm border transition-all ${
-                      deviceState.red_led_state 
-                        ? 'bg-red-600 text-white border-red-500 shadow-md shadow-red-600/20' 
-                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                    }`}
+                    onClick={() => {
+                      sendCommand('RESET_HELMET');
+                      showToast('System Reset: Ready for Next Vehicle', 'info');
+                    }}
+                    className="py-3 rounded-xl font-bold text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all flex items-center justify-center gap-2 active:scale-95"
                   >
-                    Red LED: {deviceState.red_led_state ? 'ON' : 'OFF'}
+                    <RotateCcw className="w-4 h-4 text-cyan-400" /> Reset Session
                   </button>
                   <button
-                    onClick={() => sendCommand(deviceState.green_led_state ? 'GREEN_OFF' : 'GREEN_ON')}
-                    className={`py-3 rounded-xl font-bold text-sm border transition-all ${
-                      deviceState.green_led_state 
-                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-600/20' 
-                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                    }`}
+                    onClick={() => {
+                      sendCommand('SET_AUTO', { auto: true });
+                      showToast('Resumed Automatic Flowchart Mode', 'success');
+                    }}
+                    className="py-3 rounded-xl font-bold text-sm bg-cyan-600 hover:bg-cyan-500 text-white transition-all shadow-md shadow-cyan-600/20 flex items-center justify-center gap-2 active:scale-95"
                   >
-                    Green LED: {deviceState.green_led_state ? 'ON' : 'OFF'}
+                    <CheckCircle2 className="w-4 h-4" /> Resume Auto Mode
                   </button>
                 </div>
               </div>

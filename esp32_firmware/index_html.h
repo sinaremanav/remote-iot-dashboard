@@ -1,9 +1,10 @@
-﻿#ifndef INDEX_HTML_H
+#ifndef INDEX_HTML_H
 #define INDEX_HTML_H
 
 #include <Arduino.h>
 
-const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
+const char INDEX_HTML[] PROGMEM = R"rawliteral(
+<!doctype html>
 <html lang="en">
 
 <head>
@@ -1022,16 +1023,19 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 <span class="metric-label">SAFETY ALARM</span>
                 <div class="metric-value" id="valAlarm">Inactive</div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
-                    <span class="metric-sub" id="subAlarm">Buzzer & Red Warning LED</span>
+                    <span class="metric-sub" id="subAlarm">Audible Buzzer Alert (Pin 19)</span>
                     <button id="btnQuickAlarmToggle" class="btn danger" style="padding: 2px 8px; font-size: 10px; min-height: 24px;" onclick="quickToggleBuzzer()">Toggle Alarm</button>
                 </div>
             </article>
         </section>
 
-        <!-- Live Automatic Gate State Machine Pipeline (From Handwritten Flowchart) -->
+        <!-- Live Automatic Gate State Machine Pipeline (From Complete Flowchart) -->
         <section class="flowchart-pipeline">
             <div class="pipeline-title">
-                <span>GATE STATE MACHINE</span>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span>GATE STATE MACHINE</span>
+                    <span class="badge badge-green" id="systemStateBadge" style="font-size:10px; padding:2px 8px;">Waiting for Vehicle</span>
+                </div>
                 <span class="badge badge-cyan" id="autoModeBadge" style="font-size:10px; padding:2px 8px;">AUTO FLOWCHART</span>
             </div>
             <div class="flow-steps-container">
@@ -1040,18 +1044,23 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                     <span id="subNodeEntry" style="font-size:9px; opacity:0.8;">(Clear)</span>
                 </div>
                 <span class="flow-arrow">&rarr;</span>
+                <div class="flow-node" id="nodeUltrasonic">
+                    <span>2. Distance (&le; 20cm)</span>
+                    <span id="subNodeUltrasonic" style="font-size:9px; opacity:0.8;">(-- cm)</span>
+                </div>
+                <span class="flow-arrow">&rarr;</span>
                 <div class="flow-node" id="nodeAi">
-                    <span>2. Helmet Check</span>
+                    <span>3. Helmet Check (&ge; 80%)</span>
                     <span id="subNodeAi" style="font-size:9px; opacity:0.8;">(AI Video)</span>
                 </div>
                 <span class="flow-arrow">&rarr;</span>
                 <div class="flow-node" id="nodeGate">
-                    <span>3. Gate Action</span>
-                    <span id="subNodeGate" style="font-size:9px; opacity:0.8;">(Closed)</span>
+                    <span>4. Gate Action</span>
+                    <span id="subNodeGate" style="font-size:9px; opacity:0.8;">(Closed 0&deg;)</span>
                 </div>
                 <span class="flow-arrow">&rarr;</span>
                 <div class="flow-node" id="nodeExit">
-                    <span>4. Exit IR</span>
+                    <span>5. Exit IR</span>
                     <span id="subNodeExit" style="font-size:9px; opacity:0.8;">(Clear)</span>
                 </div>
             </div>
@@ -1206,21 +1215,6 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                         </div>
                     </div>
 
-                    <div class="ctrl-row">
-                        <span class="ctrl-label">Red Warning LED</span>
-                        <div class="btn-group">
-                            <button class="btn danger" onclick="sendCmd('/led/on')">On</button>
-                            <button class="btn" onclick="sendCmd('/led/off')">Off</button>
-                        </div>
-                    </div>
-
-                    <div class="ctrl-row">
-                        <span class="ctrl-label">Green Status LED</span>
-                        <div class="btn-group">
-                            <button class="btn success" onclick="sendCmd('/green/on')">On</button>
-                            <button class="btn" onclick="sendCmd('/green/off')">Off</button>
-                        </div>
-                    </div>
                 </section>
 
                 <!-- Live Sensor Readings -->
@@ -1377,11 +1371,19 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 $('subGate').textContent = isOpen ? 'Model Gate Servo (90 deg)' : 'Model Gate Servo (0 deg)';
 
                 // Alarm Status & Sound Sync
-                const isAlarm = s.buzzerOn || s.redLedOn;
+                const isAlarm = !!s.buzzerOn;
                 currentBuzzerState = !!s.buzzerOn;
-                $('valAlarm').textContent = isAlarm ? 'ACTIVE ALERT' : 'INACTIVE';
+                $('valAlarm').textContent = isAlarm ? 'ACTIVE (BUZZER)' : 'INACTIVE';
                 $('valAlarm').style.color = isAlarm ? 'var(--red)' : 'var(--green)';
-                $('subAlarm').textContent = isAlarm ? 'Buzzer & Red Warning LED ON' : 'All quiet & safe';
+                $('subAlarm').textContent = isAlarm ? 'Buzzer Siren Active (Pin 19)' : 'All quiet & safe';
+
+                // System State Pill
+                if ($('systemStateBadge') && s.systemState) {
+                    $('systemStateBadge').textContent = s.systemState;
+                    $('systemStateBadge').className = (s.systemState.indexOf('Violation') !== -1)
+                        ? 'badge badge-red'
+                        : (s.gateOpen ? 'badge badge-green' : 'badge badge-cyan');
+                }
 
                 // Sync Buzzer Buttons & Indicators
                 if ($('buzzerStateLabel')) {
@@ -1416,14 +1418,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
         }
         refresh();
 
-        // Update Handwritten Flowchart Visualizer Nodes
+        // Update 5-Step Flowchart Visualizer Nodes (Matches Flowchart Image)
         function updateFlowchartVisualizer(s) {
             const nodeEntry = $('nodeEntry');
+            const nodeUltrasonic = $('nodeUltrasonic');
             const nodeAi = $('nodeAi');
             const nodeGate = $('nodeGate');
             const nodeExit = $('nodeExit');
 
-            // 1. Entry Step
+            // 1. Entry IR Step
             if (s.entryBlocked || s.vehicleAtEntry) {
                 nodeEntry.className = 'flow-node active-step';
                 $('subNodeEntry').textContent = '(Vehicle Detected)';
@@ -1432,37 +1435,53 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 $('subNodeEntry').textContent = '(Clear)';
             }
 
-            // 2. Helmet Step
-            if (!s.detectionKnown) {
-                nodeAi.className = s.vehicleAtEntry ? 'flow-node active-step' : 'flow-node';
-                $('subNodeAi').textContent = s.vehicleAtEntry ? '(Waiting for AI)' : '(AI Ready)';
-            } else if (s.helmetDetected) {
-                nodeAi.className = 'flow-node active-success';
-                $('subNodeAi').textContent = '(Helmet OK)';
-            } else {
-                nodeAi.className = 'flow-node active-denied';
-                $('subNodeAi').textContent = '(No Helmet DENIED)';
+            // 2. Ultrasonic Range Step (<= 20 cm)
+            const hasDist = s.distanceCm !== null && s.distanceCm !== undefined && s.distanceCm > 0;
+            const within20 = hasDist && s.distanceCm <= 20.0;
+            if (nodeUltrasonic) {
+                if (within20) {
+                    nodeUltrasonic.className = 'flow-node active-success';
+                    $('subNodeUltrasonic').textContent = `(${s.distanceCm} cm - Within 20cm)`;
+                } else if (hasDist) {
+                    nodeUltrasonic.className = 'flow-node';
+                    $('subNodeUltrasonic').textContent = `(${s.distanceCm} cm)`;
+                } else {
+                    nodeUltrasonic.className = 'flow-node';
+                    $('subNodeUltrasonic').textContent = '(-- cm)';
+                }
             }
 
-            // 3. Gate Action Step
+            // 3. Helmet Check Step (>= 80% Confidence)
+            if (!s.detectionKnown) {
+                nodeAi.className = s.vehicleAtEntry ? 'flow-node active-step' : 'flow-node';
+                $('subNodeAi').textContent = s.vehicleAtEntry ? '(Analyzing Helmet)' : '(AI Video Ready)';
+            } else if (s.helmetDetected) {
+                nodeAi.className = 'flow-node active-success';
+                $('subNodeAi').textContent = '(Helmet OK >= 80%)';
+            } else {
+                nodeAi.className = 'flow-node active-denied';
+                $('subNodeAi').textContent = '(No Helmet - DENIED)';
+            }
+
+            // 4. Gate Action Step
             if (s.gateOpen) {
                 nodeGate.className = 'flow-node active-success';
                 $('subNodeGate').textContent = '(Gate OPEN 90 deg)';
             } else if (s.detectionKnown && !s.helmetDetected) {
                 nodeGate.className = 'flow-node active-denied';
-                $('subNodeGate').textContent = '(Locked & Alarm)';
+                $('subNodeGate').textContent = '(Locked & Buzzer 5s)';
             } else {
                 nodeGate.className = 'flow-node';
                 $('subNodeGate').textContent = '(Closed 0 deg)';
             }
 
-            // 4. Exit Step
+            // 5. Exit IR Step (Vehicle Passed / Max 10s Timeout)
             if (s.exitBlocked) {
                 nodeExit.className = 'flow-node active-step';
                 $('subNodeExit').textContent = '(Vehicle Passing)';
             } else if (s.waitingForExit) {
                 nodeExit.className = 'flow-node';
-                $('subNodeExit').textContent = '(Awaiting Exit)';
+                $('subNodeExit').textContent = '(Awaiting Exit, max 10s)';
             } else {
                 nodeExit.className = 'flow-node';
                 $('subNodeExit').textContent = '(Clear)';
@@ -2002,7 +2021,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
                 const outData = outputTensor.data;
 
                 const numAnchors = 8400;
-                const confThresh = 0.40;
+                const confThresh = 0.80; // Flowchart rule: Confidence >= 80%
                 const boxes = [];
 
                 for (let col = 0; col < numAnchors; col++) {
@@ -2242,6 +2261,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!doctype html>
 </body>
 
 </html>
+
 )rawliteral";
 
 #endif

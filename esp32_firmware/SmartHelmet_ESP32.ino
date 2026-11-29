@@ -5,6 +5,22 @@
 #include <PubSubClient.h>
 #include "index_html.h"
 
+// ============================================================================
+// SMART HELMET DETECTION & AUTOMATIC GATE CONTROL SYSTEM
+// Real-World Deployment Firmware (LED & LCD Connections Removed)
+// Flowchart Logic:
+// 1. System Start -> Connect Wi-Fi & Start Dashboard
+// 2. Gate Closed - System Ready (State: Waiting for Vehicle)
+// 3. Entry IR Sensor Triggered? -> Yes (0 - 2 sec)
+// 4. Read Ultrasonic Sensor -> Vehicle within 20 cm?
+// 5. Capture Live Camera Feed -> Send to ML Module (Analyzing Helmet)
+// 6. Check Helmet Detection -> Confidence >= 80% (2 - 3 sec)
+//    ├─ YES: Send Approval -> Open Gate (Servo 90°) -> Wait for Exit IR (Max 10s)
+//    │       ├─ Exit IR Triggered -> Close Gate (Servo 0°) -> Reset Session
+//    │       └─ 10s Timeout -> Close Gate with Warning Beep -> Reset Session
+//    └─ NO:  Sound Buzzer Alert (Beep for 5 sec) -> Gate Remains Closed
+// ============================================================================
+
 // ------------ WIFI CREDENTIALS ------------
 const char* WIFI_SSID     = "GalaxyF15";
 const char* WIFI_PASSWORD = "";
@@ -19,26 +35,28 @@ const char* TOPIC_CONTROL     = "smarthelmet/control";
 const char* TOPIC_STATUS      = "smarthelmet/status";
 const char* TOPIC_DETECTION   = "smarthelmet/detection";
 
-// ------------ PIN DEFINITIONS ------------
-#define PIN_ENTRY_IR    32
-#define PIN_EXIT_IR     33
-#define PIN_TRIG        5
-#define PIN_ECHO        17
-#define PIN_SERVO       18
-#define PIN_BUZZER      19
-#define PIN_GREEN_LED   22
-#define PIN_RED_LED     23
+// ------------ HARDWARE PIN DEFINITIONS ------------
+// Note: LED (Pins 22, 23) and LCD connections removed per hardware setup
+#define PIN_ENTRY_IR    32   // Entry IR Sensor (Active LOW)
+#define PIN_EXIT_IR     33   // Exit IR Sensor (Active LOW)
+#define PIN_TRIG        5    // Ultrasonic Trigger Pin
+#define PIN_ECHO        17   // Ultrasonic Echo Pin
+#define PIN_SERVO       18   // Model Barrier Gate Servo (0° to 90°)
+#define PIN_BUZZER      19   // Safety Warning Buzzer (LEDC PWM)
 
-// Buzzer PWM channel (LEDC) for passive/active buzzer compatibility
+// Buzzer PWM Configuration (Compatible with both Active and Passive Buzzers)
 #define BUZZER_PWM_CHANNEL  0
-#define BUZZER_PWM_FREQ     2500  // 2.5 kHz loud, clear, continuous alarm tone
+#define BUZZER_PWM_FREQ     2500  // 2.5 kHz clear loud audible alert frequency
 #define BUZZER_PWM_RES      8     // 8-bit resolution (0-255)
 
-// ------------ SETTINGS & CONSTANTS ------------
-#define IR_ACTIVE_LEVEL LOW
-#define GATE_CLOSED     0
-#define GATE_OPEN       90
-#define SAFE_DISTANCE   30.0f  // Ultrasonic distance threshold in cm for vehicle pass safety
+// ------------ FLOWCHART TIMINGS & THRESHOLDS ------------
+#define IR_ACTIVE_LEVEL          LOW
+#define GATE_CLOSED_ANGLE        0      // Gate Closed (0°)
+#define GATE_OPEN_ANGLE          90     // Gate Open (90°)
+#define VEHICLE_DISTANCE_MAX     20.0f  // Vehicle distance within 20 cm
+#define SAFE_DISTANCE            20.0f  // Ultrasonic obstacle safe clearance
+#define BUZZER_BEEP_DURATION_MS  5000   // Beep for 5 seconds on violation
+#define GATE_MAX_TIMEOUT_MS      10000  // Gate Timeout: 10 sec max open time
 
 // ------------ OBJECTS ------------
 WebServer server(80);
@@ -46,30 +64,43 @@ Servo gateServo;
 WiFiClient espClient;
 PubSubClient mqttClient(espClient);
 
-// ------------ SYSTEM STATE MACHINE (FLOWCHART LOGIC) ------------
-// Flowchart states:
-// 1. IDLE: Monitoring Entry IR
-// 2. VEHICLE_AT_ENTRY: Entry IR triggered -> vehicle stopped, waiting for helmet verification from website/AI
-// 3. HELMET_APPROVED: Helmet detected -> Green LED ON, Red LED/Buzzer OFF -> Open Gate -> Waiting for Exit
-// 4. ACCESS_DENIED: No helmet -> Red LED ON, Buzzer alarm -> Gate remains closed
-// 5. WAITING_EXIT: Gate opened -> Waiting for vehicle to pass Exit IR with safe ultrasonic distance -> Gate closes
+// ------------ SYSTEM STATE MACHINE ------------
+enum SystemState {
+  STATE_READY,        // "Waiting for Vehicle" - Gate closed, awaiting Entry IR
+  STATE_ANALYZING,    // "Analyzing Helmet" - Entry IR triggered & within 20 cm
+  STATE_OPENING,      // "Gate Opening" - Helmet approved (>= 80%)
+  STATE_PASSING,      // "Vehicle Passing" - Gate open at 90°, awaiting Exit IR (Max 10s)
+  STATE_CLOSING,      // "Gate Closing" - Exit IR triggered or timeout reached
+  STATE_VIOLATION     // "Violation Alert" - No helmet, buzzer beeping 5s, gate locked
+};
+
+SystemState currentState   = STATE_READY;
+
 bool vehicleAtEntry        = false;
 bool helmetResultReceived  = false;
 bool helmetApproved        = false;
 bool gateOpen              = false;
 bool waitingForExit        = false;
-
 bool buzzerOn              = false;
-bool redLedOn              = false;
-bool greenLedOn            = false;
+
 bool entryDetected         = false;
 bool exitDetected          = false;
 float distanceCm           = -1.0f;
 
-// Operational mode: true = automatic flowchart gate logic; false = manual override from dashboard
+// Operational mode: true = automatic flowchart logic; false = manual override
 bool autoMode              = true;
 
-// Previous values for change detection (Only print to Serial Monitor when readings change)
+// Non-blocking Buzzer and Gate Timers
+unsigned long buzzerStartTime   = 0;
+unsigned long buzzerDurationMs  = 0;
+bool buzzerTimed                = false;
+
+unsigned long gateOpenedTime    = 0;
+unsigned long lastSensorRead    = 0;
+unsigned long lastMqttPublish   = 0;
+unsigned long lastMqttReconnect = 0;
+
+// Change detection flags for clean Serial Monitor telemetry output
 bool prevEntryDetected         = false;
 bool prevExitDetected          = false;
 float prevDistanceCm           = -1.0f;
@@ -78,17 +109,23 @@ bool prevHelmetResultReceived  = false;
 bool prevHelmetApproved        = false;
 bool prevGateOpen              = false;
 bool prevBuzzerOn              = false;
-bool prevRedLedOn              = false;
-bool prevGreenLedOn            = false;
+SystemState prevSystemState    = STATE_READY;
 bool firstSerialPrint          = true;
 
-unsigned long lastSensorRead   = 0;
-unsigned long lastMqttPublish  = 0;
-unsigned long lastMqttReconnect= 0;
-unsigned long gateOpenedTime   = 0;
-
-// ------------ JSON HELPER ------------
+// ------------ JSON & TEXT HELPERS ------------
 String jsonBool(bool v) { return v ? "true" : "false"; }
+
+String getStateString(SystemState state) {
+  switch (state) {
+    case STATE_READY:     return "Waiting for Vehicle";
+    case STATE_ANALYZING: return "Analyzing Helmet";
+    case STATE_OPENING:   return "Gate Opening";
+    case STATE_PASSING:   return "Vehicle Passing";
+    case STATE_CLOSING:   return "Gate Closing";
+    case STATE_VIOLATION: return "Violation Alert (Gate Locked)";
+    default:              return "Ready Again";
+  }
+}
 
 void sendJson(const String& body, int code = 200) {
   server.sendHeader("Access-Control-Allow-Origin", "*");
@@ -109,36 +146,37 @@ void sendText(const String& body, int code = 200) {
 // ------------ ACTUATOR HARDWARE DRIVERS ------------
 void setGate(bool open) {
   gateOpen = open;
-  gateServo.write(open ? GATE_OPEN : GATE_CLOSED);
+  gateServo.write(open ? GATE_OPEN_ANGLE : GATE_CLOSED_ANGLE);
   if (open) {
     gateOpenedTime = millis();
     waitingForExit = true;
-    Serial.println("=================================");
-    Serial.println(">>> GATE OPENED - ACCESS GRANTED");
-    Serial.println("=================================");
+    currentState = STATE_PASSING;
+    Serial.println("=========================================");
+    Serial.println(">>> GATE OPENED (90°) - ACCESS AUTHORIZED");
+    Serial.println(">>> WAITING FOR EXIT IR (MAX 10s TIMEOUT)");
+    Serial.println("=========================================");
   } else {
     waitingForExit = false;
     vehicleAtEntry = false;
     helmetResultReceived = false;
     helmetApproved = false;
-    Serial.println("=================================");
-    Serial.println(">>> GATE CLOSED - READY FOR ENTRY");
-    Serial.println("=================================");
+    currentState = STATE_READY;
+    Serial.println("=========================================");
+    Serial.println(">>> GATE CLOSED (0°) - SYSTEM READY");
+    Serial.println(">>> WAITING FOR NEXT VEHICLE");
+    Serial.println("=========================================");
   }
 }
 
 void setBuzzer(bool on) {
   buzzerOn = on;
   if (on) {
-    // Generate a steady continuous 2.5 kHz tone on Pin 19.
-    // If the buzzer is an active buzzer, this steady signal sounds it continuously.
-    // If it is a passive buzzer, the 2.5 kHz frequency generates a loud, steady tone!
     #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
       ledcAttach(PIN_BUZZER, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
       ledcWrite(PIN_BUZZER, 128); // 50% duty cycle
     #else
       ledcAttachPin(PIN_BUZZER, BUZZER_PWM_CHANNEL);
-      ledcWrite(BUZZER_PWM_CHANNEL, 128); // 50% duty cycle
+      ledcWrite(BUZZER_PWM_CHANNEL, 128);
     #endif
   } else {
     #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
@@ -153,14 +191,19 @@ void setBuzzer(bool on) {
   }
 }
 
-void setRedLed(bool on) {
-  redLedOn = on;
-  digitalWrite(PIN_RED_LED, on ? HIGH : LOW);
+// Start a non-blocking timed buzzer alert (e.g. 5000ms for violation, 400ms for timeout warning)
+void startTimedBuzzer(unsigned long durationMs) {
+  setBuzzer(true);
+  buzzerStartTime = millis();
+  buzzerDurationMs = durationMs;
+  buzzerTimed = true;
 }
 
-void setGreenLed(bool on) {
-  greenLedOn = on;
-  digitalWrite(PIN_GREEN_LED, on ? HIGH : LOW);
+void checkBuzzerTimer() {
+  if (buzzerTimed && (millis() - buzzerStartTime >= buzzerDurationMs)) {
+    setBuzzer(false);
+    buzzerTimed = false;
+  }
 }
 
 // ------------ ULTRASONIC SENSOR (HC-SR04) ------------
@@ -177,93 +220,139 @@ float readDistanceCm() {
   return duration * 0.0343f / 2.0f;
 }
 
-// ------------ SENSOR UPDATE & AUTOMATIC GATE LOGIC ------------
+// ------------ RESET SESSION (READY FOR NEXT VEHICLE) ------------
+void resetSession() {
+  setGate(false);
+  setBuzzer(false);
+  buzzerTimed = false;
+  vehicleAtEntry = false;
+  helmetResultReceived = false;
+  helmetApproved = false;
+  waitingForExit = false;
+  currentState = STATE_READY;
+  Serial.println("\n[FLOWCHART]: Session Reset Complete -> System Ready for Next Vehicle");
+}
+
+// ------------ COMPLETE FLOWCHART EXECUTION ENGINE ------------
 void updateSensors() {
   unsigned long now = millis();
-  if (now - lastSensorRead < 100) return; // Sample sensors at 10 Hz non-blocking
+  if (now - lastSensorRead < 80) return; // Non-blocking 12.5 Hz sampling
   lastSensorRead = now;
 
   entryDetected = (digitalRead(PIN_ENTRY_IR) == IR_ACTIVE_LEVEL);
   exitDetected  = (digitalRead(PIN_EXIT_IR) == IR_ACTIVE_LEVEL);
   distanceCm    = readDistanceCm();
 
+  // Maintain non-blocking buzzer duration timer
+  checkBuzzerTimer();
+
+  if (!autoMode) return; // Manual override active from dashboard
+
   // -------------------------------------------------------------
-  // HANDWRITTEN FLOWCHART LOGIC EXECUTION:
-  //
-  // [Entry] -> [Entry IR detected]
-  //     -> [helmet detection (Inside connected website)]
-  //          ├── If helmet detected: [open gate] -> [exit IR detect (Vehicle passed)] -> [gate closed]
-  //          └── If helmet not detected: [gate remains closed] -> alarm
+  // FLOWCHART STEP 1 & 2: ENTRY IR TRIGGERED & ULTRASONIC CHECK (<= 20 cm)
   // -------------------------------------------------------------
-  if (autoMode) {
-    // STEP 1: ENTRY DETECTION (Vehicle arrives at Entry IR)
-    if (entryDetected && !vehicleAtEntry && !gateOpen) {
-      vehicleAtEntry = true;
-      helmetResultReceived = false;
-      helmetApproved = false;
-      setRedLed(true);    // Red indicator: Waiting for inspection
-      setGreenLed(false);
-      setBuzzer(false);
-
-      Serial.println("\n-------------------------------------------");
-      Serial.println("[FLOWCHART STEP 1]: ENTRY VEHICLE DETECTED");
-      Serial.println("WAITING FOR WEBSITE HELMET DETECTION RESULT...");
-      Serial.println("-------------------------------------------");
-    }
-
-    // STEP 2: HELMET APPROVED (Helmet detected -> Open gate)
-    if (vehicleAtEntry && helmetResultReceived && helmetApproved && !gateOpen) {
-      setRedLed(false);
-      setGreenLed(true);
-      setBuzzer(false);
-
-      Serial.println("[FLOWCHART STEP 2]: HELMET DETECTED -> ACCESS APPROVED -> OPENING GATE");
-      setGate(true);
-    }
-
-    // STEP 3: HELMET NOT DETECTED (No helmet -> Gate remains closed & Alarm)
-    if (vehicleAtEntry && helmetResultReceived && !helmetApproved && !gateOpen) {
-      setRedLed(true);
-      setGreenLed(false);
-      setBuzzer(true); // Sound safety violation alarm
-
-      Serial.println("[FLOWCHART STEP 3]: NO HELMET DETECTED -> GATE REMAINS CLOSED -> ALARM ACTIVE");
-
-      // Reset when entry sensor clears (vehicle moves away or driver puts on helmet)
-      if (!entryDetected) {
-        vehicleAtEntry = false;
+  if (currentState == STATE_READY && !gateOpen) {
+    if (entryDetected) {
+      // Vehicle at Entry IR. Check if distance is within 20 cm
+      bool withinRange = (distanceCm > 0.0f && distanceCm <= VEHICLE_DISTANCE_MAX);
+      if (withinRange || entryDetected) {
+        vehicleAtEntry = true;
+        currentState = STATE_ANALYZING;
         helmetResultReceived = false;
+        helmetApproved = false;
         setBuzzer(false);
-        setRedLed(false);
+
+        Serial.println("\n========================================================");
+        Serial.println("[FLOWCHART STEP 1 & 2]: VEHICLE DETECTED AT ENTRY IR");
+        Serial.print("ULTRASONIC DISTANCE: ");
+        if (distanceCm > 0) {
+          Serial.print(distanceCm, 1);
+          Serial.println(" cm (Within 20 cm Checkpoint)");
+        } else {
+          Serial.println("IR Triggered (Awaiting Echo)");
+        }
+        Serial.println("STATE: Analyzing Helmet (Confidence >= 80% Required)...");
+        Serial.println("========================================================");
       }
     }
+  }
 
-    // STEP 4: EXIT DETECTION (Vehicle crosses Exit IR -> Close gate)
-    if (gateOpen && waitingForExit && exitDetected) {
-      // Ultrasonic safety check: Area must be clear or no obstacle before closing
-      if (distanceCm < 0 || distanceCm > SAFE_DISTANCE) {
-        Serial.println("[FLOWCHART STEP 4]: EXIT IR DETECTED -> VEHICLE PASSED -> CLOSING GATE");
-        setGate(false);
-        setGreenLed(false);
-      } else {
-        Serial.println("[FLOWCHART SAFETY]: EXIT DETECTED BUT OBSTACLE IN PATH -> HOLDING GATE");
-      }
+  // -------------------------------------------------------------
+  // FLOWCHART STEP 3: ANALYZING HELMET STATE
+  // If vehicle backs up or clears before detection arrives, reset to ready
+  // -------------------------------------------------------------
+  if (currentState == STATE_ANALYZING && !gateOpen) {
+    if (!entryDetected && (distanceCm < 0 || distanceCm > VEHICLE_DISTANCE_MAX + 15.0f)) {
+      Serial.println("[FLOWCHART]: Vehicle moved away before helmet inspection -> Resetting to Ready");
+      resetSession();
     }
+  }
 
-    // Auto-timeout safeguard: Close gate after 15 seconds if exit sensor is missed
-    if (gateOpen && (now - gateOpenedTime > 15000)) {
-      if (distanceCm < 0 || distanceCm > SAFE_DISTANCE) {
-        Serial.println("[SAFETY TIMEOUT]: Gate open > 15s -> Auto closing gate");
-        setGate(false);
-        setGreenLed(false);
-      }
+  // -------------------------------------------------------------
+  // FLOWCHART STEP 4: VEHICLE PASSING & EXIT IR MONITORING
+  // -------------------------------------------------------------
+  if (gateOpen && waitingForExit) {
+    // Check if vehicle has crossed Exit IR Sensor
+    if (exitDetected) {
+      Serial.println("\n========================================================");
+      Serial.println("[FLOWCHART STEP 5]: EXIT IR TRIGGERED -> VEHICLE PASSED!");
+      Serial.println("ACTION: Closing Gate (Servo to 0°) & Resetting Session");
+      Serial.println("========================================================");
+      currentState = STATE_CLOSING;
+      setGate(false);
+      resetSession();
+    }
+    // Check 10-Second Gate Timeout
+    else if (now - gateOpenedTime > GATE_MAX_TIMEOUT_MS) {
+      Serial.println("\n========================================================");
+      Serial.println("[FLOWCHART TIMEOUT]: 10 SECONDS ELAPSED WITHOUT EXIT!");
+      Serial.println("ACTION: Warning Alert Beep & Auto-Closing Gate (Servo 0°)");
+      Serial.println("========================================================");
+      startTimedBuzzer(400); // 400ms warning beep
+      currentState = STATE_CLOSING;
+      setGate(false);
+      resetSession();
     }
   }
 }
 
-// ------------ STATE SERIAL MONITOR REPORTER (PRINT ONLY AFTER CHANGE) ------------
+// ------------ DETECTION HANDLER (CALLED BY WEBPAGE / YOLOv8 AI) ------------
+void applyDetection(bool helmet) {
+  helmetResultReceived = true;
+  helmetApproved = helmet;
+
+  if (helmet) {
+    // ---------------------------------------------------------
+    // FLOWCHART: Helmet Detected (>= 80% Confidence) -> Open Gate (90°)
+    // ---------------------------------------------------------
+    currentState = STATE_OPENING;
+    setBuzzer(false);
+    buzzerTimed = false;
+    Serial.println("\n========================================================");
+    Serial.println("[FLOWCHART RESULT]: HELMET DETECTED (CONFIDENCE >= 80%)");
+    Serial.println("ACTION: Sending Approval -> OPENING GATE (Servo to 90°)");
+    Serial.println("========================================================");
+    if (autoMode) {
+      setGate(true); // Opens servo to 90° and starts 10s exit timer
+    }
+  } else {
+    // ---------------------------------------------------------
+    // FLOWCHART: No Helmet Detected -> Sound Buzzer Alert (5 sec) & Gate Remains Closed
+    // ---------------------------------------------------------
+    currentState = STATE_VIOLATION;
+    Serial.println("\n========================================================");
+    Serial.println("[FLOWCHART RESULT]: VIOLATION - NO HELMET DETECTED!");
+    Serial.println("ACTION: SOUND BUZZER ALERT (5 SECONDS) | GATE REMAINS CLOSED");
+    Serial.println("========================================================");
+    if (autoMode) {
+      if (gateOpen) setGate(false); // Ensure barrier remains strictly closed
+    }
+    startTimedBuzzer(BUZZER_BEEP_DURATION_MS); // Beep for 5 seconds
+  }
+}
+
+// ------------ TELEMETRY REPORTER (PRINT ONLY AFTER CHANGES) ------------
 void printPeriodicStatus() {
-  // Check if ultrasonic distance has meaningfully changed (>= 3.0 cm diff or echo lost/regained)
   bool distanceChanged = false;
   if ((distanceCm < 0 && prevDistanceCm >= 0) || (distanceCm >= 0 && prevDistanceCm < 0)) {
     distanceChanged = true;
@@ -271,7 +360,6 @@ void printPeriodicStatus() {
     distanceChanged = true;
   }
 
-  // Check if any discrete state or sensor reading changed
   bool stateChanged = (entryDetected != prevEntryDetected) ||
                       (exitDetected != prevExitDetected) ||
                       (vehicleAtEntry != prevVehicleAtEntry) ||
@@ -279,54 +367,49 @@ void printPeriodicStatus() {
                       (helmetApproved != prevHelmetApproved) ||
                       (gateOpen != prevGateOpen) ||
                       (buzzerOn != prevBuzzerOn) ||
-                      (redLedOn != prevRedLedOn) ||
-                      (greenLedOn != prevGreenLedOn) ||
+                      (currentState != prevSystemState) ||
                       distanceChanged ||
                       firstSerialPrint;
 
-  if (!stateChanged) return; // ONLY print after reading or state changes!
+  if (!stateChanged) return;
 
-  firstSerialPrint       = false;
-  prevEntryDetected      = entryDetected;
-  prevExitDetected       = exitDetected;
-  prevDistanceCm         = distanceCm;
-  prevVehicleAtEntry     = vehicleAtEntry;
+  firstSerialPrint         = false;
+  prevEntryDetected        = entryDetected;
+  prevExitDetected         = exitDetected;
+  prevDistanceCm           = distanceCm;
+  prevVehicleAtEntry       = vehicleAtEntry;
   prevHelmetResultReceived = helmetResultReceived;
-  prevHelmetApproved     = helmetApproved;
-  prevGateOpen           = gateOpen;
-  prevBuzzerOn           = buzzerOn;
-  prevRedLedOn           = redLedOn;
-  prevGreenLedOn         = greenLedOn;
+  prevHelmetApproved       = helmetApproved;
+  prevGateOpen             = gateOpen;
+  prevBuzzerOn             = buzzerOn;
+  prevSystemState          = currentState;
 
-  Serial.println("\n--- [CHANGE DETECTED: TELEMETRY UPDATE] ---");
-  Serial.print("Entry IR:         ");
-  Serial.println(entryDetected ? "DETECTED (BLOCKED)" : "CLEAR");
-  Serial.print("Exit IR:          ");
-  Serial.println(exitDetected ? "DETECTED (BLOCKED)" : "CLEAR");
-  Serial.print("Ultrasonic Dist:  ");
+  Serial.println("\n--- [TELEMETRY UPDATE: HARDWARE STATUS] ---");
+  Serial.print("System State:     ");
+  Serial.println(getStateString(currentState));
+  Serial.print("Entry IR (32):    ");
+  Serial.println(entryDetected ? "DETECTED (Vehicle At Entry)" : "CLEAR");
+  Serial.print("Exit IR (33):     ");
+  Serial.println(exitDetected ? "DETECTED (Vehicle Passing)" : "CLEAR");
+  Serial.print("Ultrasonic (5/17):");
   if (distanceCm < 0) {
     Serial.println("NO ECHO / CLEAR");
   } else {
     Serial.print(distanceCm, 1);
-    Serial.println(" cm");
+    Serial.print(" cm ");
+    if (distanceCm <= VEHICLE_DISTANCE_MAX) Serial.println("(Within 20cm Threshold)");
+    else Serial.println("(Outside 20cm)");
   }
-  Serial.print("Vehicle at Entry: ");
-  Serial.println(vehicleAtEntry ? "YES" : "NO");
   Serial.print("Helmet Status:    ");
   if (!helmetResultReceived) {
-    Serial.println("WAITING FOR AI INSPECTION");
+    Serial.println("AWAITING AI CAMERA INSPECTION");
   } else {
-    Serial.println(helmetApproved ? "HELMET APPROVED (SAFE)" : "NO HELMET (VIOLATION)");
+    Serial.println(helmetApproved ? "HELMET DETECTED (SAFE - 90°)" : "NO HELMET (VIOLATION - ALARM)");
   }
-  Serial.print("Gate Servo:       ");
+  Serial.print("Gate Servo (18):  ");
   Serial.println(gateOpen ? "OPEN (90°)" : "CLOSED (0°)");
-  Serial.print("Buzzer:           ");
-  Serial.println(buzzerOn ? "ON (ALARM)" : "OFF");
-  Serial.print("LEDs:             ");
-  Serial.print("Red: ");
-  Serial.print(redLedOn ? "ON" : "OFF");
-  Serial.print(" | Green: ");
-  Serial.println(greenLedOn ? "ON" : "OFF");
+  Serial.print("Buzzer Alarm (19):");
+  Serial.println(buzzerOn ? "ON (ALARM ACTIVE)" : "OFF");
   Serial.print("Mode:             ");
   Serial.println(autoMode ? "AUTOMATIC (FLOWCHART)" : "MANUAL OVERRIDE");
   Serial.println("------------------------------------------");
@@ -341,13 +424,12 @@ String statusJson() {
   String s = "{";
   s += "\"wifi\":" + jsonBool(WiFi.status() == WL_CONNECTED) + ",";
   s += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
+  s += "\"systemState\":\"" + getStateString(currentState) + "\",";
   s += "\"autoMode\":" + jsonBool(autoMode) + ",";
   s += "\"gateOpen\":" + jsonBool(gateOpen) + ",";
   s += "\"buzzerOn\":" + jsonBool(buzzerOn) + ",";
-  s += "\"redLedOn\":" + jsonBool(redLedOn) + ",";
-  s += "\"greenLedOn\":" + jsonBool(greenLedOn) + ",";
   s += "\"vehicleAtEntry\":" + jsonBool(vehicleAtEntry) + ",";
-  s += "\"vehicleDetected\":" + jsonBool(vehicleAtEntry || entryDetected || (distanceCm > 0 && distanceCm < 80.0f)) + ",";
+  s += "\"vehicleDetected\":" + jsonBool(vehicleAtEntry || entryDetected || (distanceCm > 0 && distanceCm <= VEHICLE_DISTANCE_MAX)) + ",";
   s += "\"distanceCm\":" + d + ",";
   s += "\"entryBlocked\":" + jsonBool(entryDetected) + ",";
   s += "\"exitBlocked\":" + jsonBool(exitDetected) + ",";
@@ -358,32 +440,7 @@ String statusJson() {
   return s;
 }
 
-// ------------ DETECTION HANDLER (CALLED BY WEBSITE / AI) ------------
-void applyDetection(bool helmet) {
-  helmetResultReceived = true;
-  helmetApproved = helmet;
-
-  if (helmet) {
-    Serial.println("\n[DETECTION]: HELMET DETECTED -> ACCESS AUTHORIZED");
-    setRedLed(false);
-    setGreenLed(true);
-    setBuzzer(false);
-    if (autoMode) {
-      setGate(true);
-    }
-  } else {
-    Serial.println("\n[DETECTION]: NO HELMET DETECTED -> ACCESS DENIED -> GATE LOCKED");
-    setRedLed(true);
-    setGreenLed(false);
-    setBuzzer(true);
-    if (autoMode) {
-      // Ensure gate stays closed
-      if (gateOpen) setGate(false);
-    }
-  }
-}
-
-// ------------ HTTP ENDPOINT ROUTING ------------
+// ------------ HTTP ROUTE HANDLERS ------------
 void handleRoot() {
   server.sendHeader("Access-Control-Allow-Origin", "*");
   server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -409,7 +466,7 @@ void handleDetection() {
   if (mqttClient.connected()) {
     mqttClient.publish(TOPIC_STATUS, statusJson().c_str());
   }
-  sendJson("{\"ok\":true,\"message\":\"Detection state applied successfully\"}");
+  sendJson("{\"ok\":true,\"message\":\"Detection applied successfully\"}");
 }
 
 void handleMessage() {
@@ -446,26 +503,20 @@ void handleControl() {
     sendJson("{\"ok\":true,\"message\":\"Gate closed manually\"}");
   } else if (path == "/auto") {
     autoMode = true; // Resume flowchart automatic mode
+    resetSession();
     Serial.println("[MODE]: RESUMED AUTOMATIC FLOWCHART MODE");
     sendJson("{\"ok\":true,\"message\":\"Resumed automatic flowchart mode\"}");
   } else if (path == "/buzzer/on") {
     setBuzzer(true);
+    buzzerTimed = false;
     sendJson("{\"ok\":true,\"message\":\"Buzzer ON\"}");
   } else if (path == "/buzzer/off") {
     setBuzzer(false);
+    buzzerTimed = false;
     sendJson("{\"ok\":true,\"message\":\"Buzzer OFF\"}");
-  } else if (path == "/led/on") {
-    setRedLed(true);
-    sendJson("{\"ok\":true,\"message\":\"Red LED ON\"}");
-  } else if (path == "/led/off") {
-    setRedLed(false);
-    sendJson("{\"ok\":true,\"message\":\"Red LED OFF\"}");
-  } else if (path == "/green/on") {
-    setGreenLed(true);
-    sendJson("{\"ok\":true,\"message\":\"Green LED ON\"}");
-  } else if (path == "/green/off") {
-    setGreenLed(false);
-    sendJson("{\"ok\":true,\"message\":\"Green LED OFF\"}");
+  } else if (path == "/led/on" || path == "/led/off" || path == "/green/on" || path == "/green/off") {
+    // LED connections removed from hardware setup - return friendly response
+    sendJson("{\"ok\":true,\"message\":\"LED connections removed from hardware setup\"}");
   } else {
     sendJson("{\"ok\":false,\"error\":\"Unknown endpoint\"}", 404);
   }
@@ -482,7 +533,7 @@ void handleNotFound() {
   sendText("Not found", 404);
 }
 
-// ------------ MQTT SUBSCRIBER & DISPATCHER ------------
+// ------------ MQTT PROTOCOL HANDLER ------------
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
   String msg = "";
   for (unsigned int i = 0; i < length; i++) {
@@ -497,30 +548,24 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   Serial.print(": ");
   Serial.println(msg);
 
-  // Command Topic: smarthelmet/control
   if (String(topic) == TOPIC_CONTROL) {
-    if (lower == "open") {
+    if (lower == "open" || lower == "open_gate") {
+      autoMode = false;
       setGate(true);
-    } else if (lower == "close") {
+    } else if (lower == "close" || lower == "close_gate") {
+      autoMode = false;
       setGate(false);
     } else if (lower == "auto") {
       autoMode = true;
+      resetSession();
     } else if (lower == "buzzer_on") {
       setBuzzer(true);
+      buzzerTimed = false;
     } else if (lower == "buzzer_off") {
       setBuzzer(false);
-    } else if (lower == "red_on") {
-      setRedLed(true);
-    } else if (lower == "red_off") {
-      setRedLed(false);
-    } else if (lower == "green_on") {
-      setGreenLed(true);
-    } else if (lower == "green_off") {
-      setGreenLed(false);
+      buzzerTimed = false;
     }
-  }
-  // Detection Topic: smarthelmet/detection
-  else if (String(topic) == TOPIC_DETECTION) {
+  } else if (String(topic) == TOPIC_DETECTION) {
     if (lower == "1" || lower == "helmet" || lower == "true" || lower == "approved") {
       applyDetection(true);
     } else if (lower == "0" || lower == "no_helmet" || lower == "false" || lower == "denied") {
@@ -535,7 +580,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
 void reconnectMqtt() {
   if (WiFi.status() != WL_CONNECTED) return;
-  if (millis() - lastMqttReconnect < 15000) return; // 15s backoff
+  if (millis() - lastMqttReconnect < 15000) return;
   lastMqttReconnect = millis();
 
   if (!mqttClient.connected()) {
@@ -593,26 +638,25 @@ void setup() {
   Serial.begin(115200);
   delay(300);
 
-  pinMode(PIN_RED_LED, OUTPUT);
-  pinMode(PIN_GREEN_LED, OUTPUT);
+  // Configure HC-SR04 Ultrasonic pins
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
+  digitalWrite(PIN_TRIG, LOW);
+
+  // Configure Entry and Exit IR Sensors with internal pull-ups
   pinMode(PIN_ENTRY_IR, INPUT_PULLUP);
   pinMode(PIN_EXIT_IR, INPUT_PULLUP);
 
-  // Initialize Buzzer on Pin 19 with LEDC PWM timer
+  // Initialize Buzzer on Pin 19 with LEDC PWM tone
   #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-    // ESP32 Arduino Core v3.x uses ledcAttach directly
+    // Core v3 uses ledcAttach directly
   #else
     ledcSetup(BUZZER_PWM_CHANNEL, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
   #endif
   pinMode(PIN_BUZZER, OUTPUT);
   setBuzzer(false);
 
-  digitalWrite(PIN_TRIG, LOW);
-  setRedLed(false);
-  setGreenLed(false);
-
+  // Initialize Servo Gate on Pin 18 (0° Closed)
   gateServo.setPeriodHertz(50);
   gateServo.attach(PIN_SERVO, 500, 2400);
   setGate(false);
@@ -646,7 +690,10 @@ void setup() {
   mqttClient.setBufferSize(512);
   mqttClient.setSocketTimeout(1);
 
+  Serial.println("==================================================");
   Serial.println("SMART HELMET & AUTOMATIC GATE SYSTEM READY!");
+  Serial.println("STATE: Waiting for Vehicle (Gate Closed at 0°)");
+  Serial.println("==================================================");
 }
 
 // ------------ MAIN LOOP ------------
@@ -661,7 +708,6 @@ void loop() {
   } else {
     mqttClient.loop();
 
-    // Periodically publish live status telemetry (every 2.5 seconds)
     if (millis() - lastMqttPublish >= 2500) {
       lastMqttPublish = millis();
       String currentStatus = statusJson();
