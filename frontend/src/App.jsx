@@ -10,6 +10,7 @@ import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer 
 } from 'recharts';
 import { socket, supabase } from './services/supabaseClient';
+import CameraStream from './components/CameraStream';
 
 export default function App() {
   const [deviceState, setDeviceState] = useState({
@@ -154,115 +155,69 @@ export default function App() {
     };
   }, []);
 
-  // Dispatch Command to Backend & ESP32 via Supabase/Socket.IO
+  // High-Reliability Command Dispatcher with Instant Optimistic UI Updating
   const sendCommand = (cmd, payload = {}) => {
     const start = Date.now();
-    socket.emit('dispatch_command', { command: cmd, payload }, (res) => {
-      const elapsed = Date.now() - start;
-      setLatencyMs(elapsed);
-      if (res?.success) {
-        showToast(`Command ${cmd} delivered (${elapsed}ms)`, 'success');
-      } else {
-        showToast(`Command failed: ${res?.error || 'Network error'}`, 'danger');
+    const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://remote-iot-dashboard.onrender.com';
+
+    // 1. Instant Optimistic Local React State Update
+    setDeviceState(prev => {
+      let updated = { ...prev };
+      if (cmd === 'OPEN_GATE') updated.gate_state = 'OPEN';
+      if (cmd === 'CLOSE_GATE') updated.gate_state = 'CLOSED';
+      if (cmd === 'HELMET_APPROVED' || (cmd === 'SET_HELMET_TEST' && payload?.helmet)) {
+        updated.helmet_status = 'HELMET';
+        updated.gate_state = 'OPEN';
+        updated.green_led_state = true;
+        updated.red_led_state = false;
+        updated.buzzer_state = false;
       }
+      if (cmd === 'HELMET_DENIED' || (cmd === 'SET_HELMET_TEST' && payload?.helmet === false)) {
+        updated.helmet_status = 'NO_HELMET';
+        updated.gate_state = 'CLOSED';
+        updated.green_led_state = false;
+        updated.red_led_state = true;
+        updated.buzzer_state = true;
+      }
+      if (cmd === 'RESET_HELMET') {
+        updated.helmet_status = 'WAITING';
+        updated.buzzer_state = false;
+      }
+      if (cmd === 'BUZZER_ON') updated.buzzer_state = true;
+      if (cmd === 'BUZZER_OFF') updated.buzzer_state = false;
+      if (cmd === 'SET_AUTO') updated.auto_mode = payload.auto;
+      return updated;
     });
+
+    // 2. Transmit via WebSockets (Socket.IO)
+    if (socket && socket.connected) {
+      socket.emit('dispatch_command', { command: cmd, payload }, (res) => {
+        const elapsed = Date.now() - start;
+        setLatencyMs(elapsed);
+        if (res?.success) {
+          showToast(`Command ${cmd} delivered (${elapsed}ms)`, 'success');
+        }
+      });
+    }
+
+    // 3. Parallel High-Reliability REST API Dispatch Fallback
+    fetch(`${BACKEND_URL}/api/esp32/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd, payload })
+    }).catch(() => {});
   };
 
   const renderSurveillanceSection = () => (
-    <section className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 md:p-6 shadow-2xl relative overflow-hidden space-y-6">
-      {/* Video Surveillance Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-2xl text-rose-400">
-            <Video className="w-5 h-5 animate-pulse" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
-              </span>
-              <span className="text-xs uppercase tracking-widest font-mono text-rose-400 font-bold">Live Camera Surveillance Stream</span>
-            </div>
-            <h2 className="text-lg md:text-xl font-bold tracking-tight text-white flex items-center gap-2 mt-0.5">
-              Gate Entrance Video Footage
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 font-mono text-cyan-300">
-                WebRTC Live
-              </span>
-            </h2>
-          </div>
-        </div>
-
-        {/* Video Stream Controls & Links */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="bg-slate-900 border border-slate-700/80 rounded-xl p-1 flex items-center gap-1">
-            <button
-              onClick={() => setStreamRole('viewer')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                streamRole === 'viewer'
-                  ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Viewer Feed
-            </button>
-            <button
-              onClick={() => setStreamRole('broadcaster')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                streamRole === 'broadcaster'
-                  ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Broadcaster (Webcam)
-            </button>
-          </div>
-
-          <button
-            onClick={() => setVideoDoubleSpace(!videoDoubleSpace)}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
-            title="Toggle Double Viewport Space"
-          >
-            <Maximize2 className="w-3.5 h-3.5 text-cyan-400" />
-            {videoDoubleSpace ? 'Double Space (580px)' : 'Standard Space (380px)'}
-          </button>
-
-          <button
-            onClick={() => setStreamRefreshKey(k => k + 1)}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition-all"
-            title="Reload video stream"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
-            Refresh Feed
-          </button>
-
-          <a
-            href="https://camerastreamingsite-frontend.vercel.app/?role=broadcaster"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white flex items-center gap-1.5 shadow-md shadow-cyan-600/20 transition-all"
-          >
-            <Camera className="w-3.5 h-3.5" />
-            Launch Broadcaster <ExternalLink className="w-3 h-3" />
-          </a>
-        </div>
-      </div>
-
-      {/* Double Space Video Surveillance Viewport */}
-      <div className={`w-full rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 relative shadow-2xl transition-all duration-300 ${
-        videoDoubleSpace ? 'h-[500px] md:h-[580px]' : 'h-[360px] md:h-[400px]'
-      }`}>
-        <iframe
-          key={`${streamRole}-${streamRefreshKey}`}
-          src={`https://camerastreamingsite-frontend.vercel.app/?role=${streamRole}`}
-          title="Live Camera Surveillance Video Footage"
-          className="w-full h-full border-0"
-          allow="camera; microphone; display-capture; autoplay"
-        />
-      </div>
+    <div className="space-y-6">
+      {/* Real-Time Live Camera Surveillance Footage (WebRTC Zero-Lag Engine - Exact Match to ESP32 Site) */}
+      <CameraStream 
+        doubleSpace={videoDoubleSpace} 
+        onToggleSpace={() => setVideoDoubleSpace(!videoDoubleSpace)} 
+      />
 
       {/* PROPER HELMET DETECTION STATUS & ACTIONS DIRECTLY BELOW VIDEO */}
-      <div className="space-y-4 pt-2">
+      <div className="bg-iotDark-800 border border-slate-800 rounded-3xl p-5 md:p-6 shadow-2xl space-y-4">
         {/* Large Status Display Banner */}
         <div className={`p-5 rounded-2xl border transition-all duration-300 flex flex-col md:flex-row items-center justify-between gap-5 shadow-xl ${
           deviceState.helmet_status === 'HELMET'
@@ -336,7 +291,7 @@ export default function App() {
             <button
               onClick={() => {
                 sendCommand('HELMET_APPROVED', { helmet: true });
-                sendCommand('SET_HELMET_TEST', { helmet: true });
+                showToast('Helmet Approved: Gate Opening (Safe)', 'success');
               }}
               className="w-full sm:w-auto px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 active:scale-95"
             >
@@ -346,7 +301,7 @@ export default function App() {
             <button
               onClick={() => {
                 sendCommand('HELMET_DENIED', { helmet: false });
-                sendCommand('SET_HELMET_TEST', { helmet: false });
+                showToast('Access Denied: Violation Alert & Alarm Triggered', 'danger');
               }}
               className="w-full sm:w-auto px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm transition-all shadow-lg shadow-rose-600/20 flex items-center justify-center gap-2 active:scale-95"
             >
@@ -354,7 +309,10 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => sendCommand('RESET_HELMET')}
+              onClick={() => {
+                sendCommand('RESET_HELMET');
+                showToast('Helmet Detection Reset to Waiting', 'info');
+              }}
               className="w-full sm:w-auto px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold text-sm transition-all flex items-center justify-center gap-2 active:scale-95"
               title="Reset to Waiting State"
             >
@@ -394,7 +352,7 @@ export default function App() {
           </div>
         </div>
       </div>
-    </section>
+    </div>
   );
 
   return (

@@ -197,6 +197,52 @@ app.get('/api/state', (req, res) => {
   res.json(latestDeviceState);
 });
 
+// POST Command from Web Dashboard (REST Fallback / High-Reliability Dispatch)
+app.post('/api/esp32/command', async (req, res) => {
+  try {
+    const { command, payload } = req.body;
+    if (!command) return res.status(400).json({ error: 'Command required' });
+
+    console.log(`[REST Command] Received: ${command}`, payload);
+
+    // Update in-memory state optimistically
+    if (command === 'OPEN_GATE') latestDeviceState.gate_state = 'OPEN';
+    if (command === 'CLOSE_GATE') latestDeviceState.gate_state = 'CLOSED';
+    if (command === 'HELMET_APPROVED' || (command === 'SET_HELMET_TEST' && payload?.helmet)) {
+      latestDeviceState.helmet_status = 'HELMET';
+    }
+    if (command === 'HELMET_DENIED' || (command === 'SET_HELMET_TEST' && payload?.helmet === false)) {
+      latestDeviceState.helmet_status = 'NO_HELMET';
+    }
+    if (command === 'RESET_HELMET') {
+      latestDeviceState.helmet_status = 'WAITING';
+    }
+    if (command === 'BUZZER_ON') latestDeviceState.buzzer_state = true;
+    if (command === 'BUZZER_OFF') latestDeviceState.buzzer_state = false;
+    io.emit('device_state_update', latestDeviceState);
+
+    // Insert into Supabase device_commands
+    const { data, error } = await supabase
+      .from('device_commands')
+      .insert({
+        device_id: DEVICE_ID,
+        command: command,
+        payload: payload || {},
+        status: 'PENDING'
+      })
+      .select()
+      .single();
+
+    if (error) console.warn('[Supabase Command Insert Warning]', error.message);
+
+    if (data) io.emit('command_queued', data);
+
+    res.json({ success: true, command, commandId: data?.id });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // POST Telemetry from ESP32 (High-speed ingestion)
 app.post('/api/esp32/telemetry', async (req, res) => {
   try {
