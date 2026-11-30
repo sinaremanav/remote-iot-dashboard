@@ -44,13 +44,17 @@ const char* TOPIC_DETECTION   = "smarthelmet/detection";
 #define PIN_SERVO       18   // Model Barrier Gate Servo (0° to 90°)
 #define PIN_BUZZER      19   // Safety Warning Buzzer (Digital Output GPIO 19)
 
+// Buzzer Active Level (HIGH for standard active buzzer module, LOW for active-low module)
+#define BUZZER_ACTIVE_LEVEL      HIGH
+#define BUZZER_INACTIVE_LEVEL    LOW
+
 // ------------ FLOWCHART TIMINGS & THRESHOLDS ------------
 #define IR_ACTIVE_LEVEL          LOW
 #define GATE_CLOSED_ANGLE        0      // Gate Closed (0°)
 #define GATE_OPEN_ANGLE          90     // Gate Open (90°)
 #define VEHICLE_DISTANCE_MAX     20.0f  // Vehicle distance within 20 cm
 #define SAFE_DISTANCE            20.0f  // Ultrasonic obstacle safe clearance
-#define BUZZER_BEEP_DURATION_MS  5000   // Beep for 5 seconds on violation
+#define BUZZER_BEEP_DURATION_MS  5000   // Continuous alarm while no-helmet violation is active
 #define GATE_MAX_TIMEOUT_MS      10000  // Gate Timeout: 10 sec max open time
 
 // ------------ OBJECTS ------------
@@ -66,7 +70,7 @@ enum SystemState {
   STATE_OPENING,      // "Gate Opening" - Helmet approved (>= 80%)
   STATE_PASSING,      // "Vehicle Passing" - Gate open at 90°, awaiting Exit IR (Max 10s)
   STATE_CLOSING,      // "Gate Closing" - Exit IR triggered or timeout reached
-  STATE_VIOLATION     // "Violation Alert" - No helmet, buzzer beeping 5s, gate locked
+  STATE_VIOLATION     // "Violation Alert" - No helmet, continuous buzzer, gate locked
 };
 
 SystemState currentState   = STATE_READY;
@@ -75,8 +79,10 @@ bool vehicleAtEntry        = false;
 bool helmetResultReceived  = false;
 bool helmetApproved        = false;
 bool gateOpen              = false;
+int  currentServoAngle      = GATE_CLOSED_ANGLE;
 bool waitingForExit        = false;
 bool buzzerOn              = false;
+bool violationActive       = false; // Continuous alarm flag for no-helmet violation
 
 bool entryDetected         = false;
 bool exitDetected          = false;
@@ -139,9 +145,28 @@ void sendText(const String& body, int code = 200) {
 }
 
 // ------------ ACTUATOR HARDWARE DRIVERS ------------
+
+// Servo Motor Position Control (0° to 180°)
+void setServoAngle(int angle) {
+  if (angle < 0) angle = 0;
+  if (angle > 180) angle = 180;
+  currentServoAngle = angle;
+  gateOpen = (angle >= 45);
+
+  if (!gateServo.attached()) {
+    gateServo.attach(PIN_SERVO, 500, 2400);
+  }
+  gateServo.write(angle);
+  Serial.print("[SERVO] Gate barrier angle set to: ");
+  Serial.print(angle);
+  Serial.println("°");
+}
+
 void setGate(bool open) {
   gateOpen = open;
-  gateServo.write(open ? GATE_OPEN_ANGLE : GATE_CLOSED_ANGLE);
+  int targetAngle = open ? GATE_OPEN_ANGLE : GATE_CLOSED_ANGLE;
+  setServoAngle(targetAngle);
+
   if (open) {
     gateOpenedTime = millis();
     waitingForExit = true;
@@ -167,21 +192,38 @@ void setGate(bool open) {
 void setBuzzer(bool on) {
   buzzerOn = on;
   pinMode(PIN_BUZZER, OUTPUT);
-  digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+  digitalWrite(PIN_BUZZER, on ? BUZZER_ACTIVE_LEVEL : BUZZER_INACTIVE_LEVEL);
 }
 
-// Start a non-blocking timed buzzer alert (e.g. 5000ms for violation, 400ms for timeout warning)
-void startTimedBuzzer(unsigned long durationMs) {
+// Continuous alarm used for a no-helmet violation or manual trigger.
+void startContinuousBuzzer() {
+  buzzerTimed = false;
+  violationActive = true;
   setBuzzer(true);
+  Serial.println("[BUZZER] Continuous alarm ACTIVE (GPIO 19)");
+}
+
+// Stop all buzzer alarms and clear the violation latch.
+void stopBuzzer() {
+  violationActive = false;
+  buzzerTimed = false;
+  setBuzzer(false);
+  Serial.println("[BUZZER] SILENCED / OFF (GPIO 19)");
+}
+
+// Short timed warning (e.g. 400ms for gate timeout auto-close warning).
+void startTimedBuzzer(unsigned long durationMs) {
+  violationActive = false;
   buzzerStartTime = millis();
   buzzerDurationMs = durationMs;
   buzzerTimed = true;
+  setBuzzer(true);
 }
 
 void checkBuzzerTimer() {
   if (buzzerTimed && (millis() - buzzerStartTime >= buzzerDurationMs)) {
-    setBuzzer(false);
     buzzerTimed = false;
+    setBuzzer(false);
   }
 }
 
@@ -202,8 +244,7 @@ float readDistanceCm() {
 // ------------ RESET SESSION (READY FOR NEXT VEHICLE) ------------
 void resetSession() {
   setGate(false);
-  setBuzzer(false);
-  buzzerTimed = false;
+  stopBuzzer();
   vehicleAtEntry = false;
   helmetResultReceived = false;
   helmetApproved = false;
@@ -298,10 +339,10 @@ void updateSensors() {
       Serial.println("[FLOWCHART TIMEOUT]: 10 SECONDS ELAPSED WITHOUT EXIT!");
       Serial.println("ACTION: Warning Alert Beep & Auto-Closing Gate (Servo 0°)");
       Serial.println("========================================================");
-      startTimedBuzzer(400); // 400ms warning beep
       currentState = STATE_CLOSING;
       setGate(false);
       resetSession();
+      startTimedBuzzer(400); // 400ms warning beep after session reset
     }
   }
 }
@@ -312,33 +353,35 @@ void applyDetection(bool helmet) {
   helmetApproved = helmet;
 
   if (helmet) {
-    // ---------------------------------------------------------
-    // FLOWCHART: Helmet Detected (>= 80% Confidence) -> Open Gate (90°)
-    // ---------------------------------------------------------
+    // Helmet detected: cancel any previous violation and open the gate in auto mode.
+    stopBuzzer();
     currentState = STATE_OPENING;
-    setBuzzer(false);
-    buzzerTimed = false;
+
     Serial.println("\n========================================================");
     Serial.println("[FLOWCHART RESULT]: HELMET DETECTED (CONFIDENCE >= 80%)");
     Serial.println("ACTION: Sending Approval -> OPENING GATE (Servo to 90°)");
     Serial.println("========================================================");
     if (autoMode) {
-      setGate(true); // Opens servo to 90° and starts 10s exit timer
+      setGate(true);
     }
   } else {
-    // ---------------------------------------------------------
-    // FLOWCHART: No Helmet Detected -> Continuous Buzzer Alert & Gate Remains Closed
-    // ---------------------------------------------------------
+    // No helmet: latch the violation and keep GPIO 19 HIGH continuously.
     currentState = STATE_VIOLATION;
-    buzzerTimed = false; // Stay ON continuously until valid helmet is detected or session resets
+
     Serial.println("\n========================================================");
     Serial.println("[FLOWCHART RESULT]: VIOLATION - NO HELMET DETECTED!");
-    Serial.println("ACTION: SOUND CONTINUOUS DIGITAL BUZZER ALERT | GATE REMAINS CLOSED");
+    Serial.println("ACTION: CONTINUOUS BUZZER ALERT | GATE REMAINS CLOSED");
     Serial.println("========================================================");
-    if (autoMode) {
-      if (gateOpen) setGate(false); // Ensure barrier remains strictly closed
+
+    if (gateOpen) {
+      setGate(false);
+      // setGate(false) resets the state flags, so restore violation information.
+      helmetResultReceived = true;
+      helmetApproved = false;
+      currentState = STATE_VIOLATION;
     }
-    setBuzzer(true); // Sound digital buzzer continuously
+
+    startContinuousBuzzer();
   }
 }
 
@@ -418,7 +461,10 @@ String statusJson() {
   s += "\"systemState\":\"" + getStateString(currentState) + "\",";
   s += "\"autoMode\":" + jsonBool(autoMode) + ",";
   s += "\"gateOpen\":" + jsonBool(gateOpen) + ",";
+  s += "\"gate_state\":\"" + String(gateOpen ? "OPEN" : "CLOSED") + "\",";
+  s += "\"servoAngle\":" + String(currentServoAngle) + ",";
   s += "\"buzzerOn\":" + jsonBool(buzzerOn) + ",";
+  s += "\"buzzer_state\":" + jsonBool(buzzerOn) + ",";
   s += "\"vehicleAtEntry\":" + jsonBool(vehicleAtEntry) + ",";
   s += "\"vehicleDetected\":" + jsonBool(vehicleAtEntry || entryDetected || (distanceCm > 0 && distanceCm <= VEHICLE_DISTANCE_MAX)) + ",";
   s += "\"distanceCm\":" + d + ",";
@@ -498,13 +544,20 @@ void handleControl() {
     Serial.println("[MODE]: RESUMED AUTOMATIC FLOWCHART MODE");
     sendJson("{\"ok\":true,\"message\":\"Resumed automatic flowchart mode\"}");
   } else if (path == "/buzzer/on") {
-    setBuzzer(true);
-    buzzerTimed = false;
-    sendJson("{\"ok\":true,\"message\":\"Buzzer ON\"}");
+    autoMode = false;
+    startContinuousBuzzer();
+    sendJson("{\"ok\":true,\"message\":\"Buzzer activated\",\"buzzerOn\":true}");
   } else if (path == "/buzzer/off") {
-    setBuzzer(false);
-    buzzerTimed = false;
-    sendJson("{\"ok\":true,\"message\":\"Buzzer OFF\"}");
+    stopBuzzer();
+    sendJson("{\"ok\":true,\"message\":\"Buzzer silenced\",\"buzzerOn\":false}");
+  } else if (path == "/servo" || path.startsWith("/servo")) {
+    int angle = 0;
+    if (server.hasArg("angle")) angle = server.arg("angle").toInt();
+    else if (server.hasArg("pos")) angle = server.arg("pos").toInt();
+    else if (server.hasArg("deg")) angle = server.arg("deg").toInt();
+    autoMode = false;
+    setServoAngle(angle);
+    sendJson("{\"ok\":true,\"angle\":" + String(angle) + ",\"gateOpen\":" + jsonBool(gateOpen) + "}");
   } else if (path == "/led/on" || path == "/led/off" || path == "/green/on" || path == "/green/off") {
     // LED connections removed from hardware setup - return friendly response
     sendJson("{\"ok\":true,\"message\":\"LED connections removed from hardware setup\"}");
@@ -550,11 +603,21 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       autoMode = true;
       resetSession();
     } else if (lower == "buzzer_on") {
-      setBuzzer(true);
-      buzzerTimed = false;
+      startContinuousBuzzer();
     } else if (lower == "buzzer_off") {
-      setBuzzer(false);
-      buzzerTimed = false;
+      stopBuzzer();
+    } else if (lower.startsWith("servo:") || lower.startsWith("angle:")) {
+      int colon = lower.indexOf(':');
+      int angle = lower.substring(colon + 1).toInt();
+      autoMode = false;
+      setServoAngle(angle);
+    } else if (lower.startsWith("servo_pos")) {
+      int colon = lower.indexOf(':');
+      if (colon > 0) {
+        int angle = lower.substring(colon + 1).toInt();
+        autoMode = false;
+        setServoAngle(angle);
+      }
     }
   } else if (String(topic) == TOPIC_DETECTION) {
     if (lower == "1" || lower == "helmet" || lower == "true" || lower == "approved") {
@@ -638,12 +701,18 @@ void setup() {
   pinMode(PIN_ENTRY_IR, INPUT_PULLUP);
   pinMode(PIN_EXIT_IR, INPUT_PULLUP);
 
-  // Initialize Digital Buzzer on Pin 19 (Continuous On/Off)
+  // Initialize Digital Buzzer on Pin 19 (Silenced on boot)
   pinMode(PIN_BUZZER, OUTPUT);
-  digitalWrite(PIN_BUZZER, LOW);
-  setBuzzer(false);
+  digitalWrite(PIN_BUZZER, BUZZER_INACTIVE_LEVEL);
+  buzzerOn = false;
+  buzzerTimed = false;
+  violationActive = false;
 
-  // Initialize Servo Gate on Pin 18 (0° Closed)
+  // Initialize Servo Gate on Pin 18 (Allocate hardware PWM timers for ESP32)
+  ESP32PWM::allocateTimer(0);
+  ESP32PWM::allocateTimer(1);
+  ESP32PWM::allocateTimer(2);
+  ESP32PWM::allocateTimer(3);
   gateServo.setPeriodHertz(50);
   gateServo.attach(PIN_SERVO, 500, 2400);
   setGate(false);
@@ -660,6 +729,7 @@ void setup() {
   server.on("/open", HTTP_GET, handleControl);
   server.on("/close", HTTP_GET, handleControl);
   server.on("/auto", HTTP_GET, handleControl);
+  server.on("/servo", HTTP_GET, handleControl);
   server.on("/buzzer/on", HTTP_GET, handleControl);
   server.on("/buzzer/off", HTTP_GET, handleControl);
   server.on("/led/on", HTTP_GET, handleControl);

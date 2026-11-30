@@ -225,6 +225,7 @@ export default function App() {
     else if (cmd === 'BUZZER_OFF') localPath = '/buzzer/off';
     else if (cmd === 'OPEN_GATE') localPath = '/open';
     else if (cmd === 'CLOSE_GATE') localPath = '/close';
+    else if (cmd === 'SERVO_POS') localPath = `/servo?angle=${payload?.angle ?? 0}`;
     else if (cmd === 'SET_AUTO') localPath = '/auto';
     else if (cmd === 'HELMET_APPROVED') localPath = '/api/detection?helmet=1';
     else if (cmd === 'HELMET_DENIED') localPath = '/api/detection?helmet=0';

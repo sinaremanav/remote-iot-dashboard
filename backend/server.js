@@ -136,6 +136,11 @@ io.on('connection', (socket) => {
       // Update in-memory state optimistically for instant UI feedback
       if (command === 'OPEN_GATE') latestDeviceState.gate_state = 'OPEN';
       if (command === 'CLOSE_GATE') latestDeviceState.gate_state = 'CLOSED';
+      if (command === 'SERVO_POS') {
+        const angle = payload?.angle ?? 0;
+        latestDeviceState.servo_angle = angle;
+        latestDeviceState.gate_state = (angle >= 45) ? 'OPEN' : 'CLOSED';
+      }
       if (command === 'HELMET_APPROVED' || (command === 'SET_HELMET_TEST' && payload?.helmet)) {
         latestDeviceState.helmet_status = 'HELMET';
       }
@@ -208,6 +213,11 @@ app.post('/api/esp32/command', async (req, res) => {
     // Update in-memory state optimistically
     if (command === 'OPEN_GATE') latestDeviceState.gate_state = 'OPEN';
     if (command === 'CLOSE_GATE') latestDeviceState.gate_state = 'CLOSED';
+    if (command === 'SERVO_POS') {
+      const angle = payload?.angle ?? 0;
+      latestDeviceState.servo_angle = angle;
+      latestDeviceState.gate_state = (angle >= 45) ? 'OPEN' : 'CLOSED';
+    }
     if (command === 'HELMET_APPROVED' || (command === 'SET_HELMET_TEST' && payload?.helmet)) {
       latestDeviceState.helmet_status = 'HELMET';
     }

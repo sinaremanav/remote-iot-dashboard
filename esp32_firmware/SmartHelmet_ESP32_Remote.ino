@@ -122,9 +122,25 @@ void sendText(const String& body, int code = 200) {
 }
 
 // ------------ ACTUATOR HARDWARE DRIVERS ------------
+void setServoAngle(int angle) {
+  if (angle < 0) angle = 0;
+  if (angle > 180) angle = 180;
+  gateOpen = (angle >= 45);
+
+  if (!gateServo.attached()) {
+    gateServo.attach(PIN_SERVO, 500, 2400);
+  }
+  gateServo.write(angle);
+  Serial.print("[SERVO] Gate angle set to: ");
+  Serial.print(angle);
+  Serial.println("°");
+}
+
 void setGate(bool open) {
   gateOpen = open;
-  gateServo.write(open ? GATE_OPEN : GATE_CLOSED);
+  int targetAngle = open ? GATE_OPEN : GATE_CLOSED;
+  setServoAngle(targetAngle);
+
   if (open) {
     gateOpenedTime = millis();
     waitingForExit = true;
@@ -496,6 +512,15 @@ void executeRemoteCommand(const String& cmdObjStr) {
   } else if (command == "BUZZER_OFF") {
     setBuzzer(false);
     sendCommandAck(cmdId, "EXECUTED", "Buzzer deactivated");
+  } else if (command == "SERVO_POS") {
+    int angle = 0;
+    int angleIdx = payload.indexOf("\"angle\":");
+    if (angleIdx >= 0) {
+      angle = payload.substring(angleIdx + 8).toInt();
+    }
+    autoMode = false;
+    setServoAngle(angle);
+    sendCommandAck(cmdId, "EXECUTED", "Servo angle set to " + String(angle));
   } else if (command == "HELMET_APPROVED") {
     applyDetection(true);
     sendCommandAck(cmdId, "EXECUTED", "Helmet approved applied");
@@ -622,7 +647,11 @@ void setup() {
   setRedLed(false);
   setGreenLed(false);
 
-  // Initialize Gate Servo on Pin 18
+  // Initialize Gate Servo on Pin 18 (Allocate hardware PWM timers for ESP32)
+  ESP32PWM::allocateTimer(0);
+  ESP32PWM::allocateTimer(1);
+  ESP32PWM::allocateTimer(2);
+  ESP32PWM::allocateTimer(3);
   gateServo.setPeriodHertz(50);
   gateServo.attach(PIN_SERVO, 500, 2400);
   setGate(false);

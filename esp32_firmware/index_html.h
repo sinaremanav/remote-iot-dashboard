@@ -1,7 +1,4 @@
-#ifndef INDEX_HTML_H
-#define INDEX_HTML_H
-
-#include <Arduino.h>
+#pragma once
 
 const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <!doctype html>
@@ -2263,5 +2260,3 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 </html>
 
 )rawliteral";
-
-#endif
