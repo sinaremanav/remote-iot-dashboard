@@ -315,16 +315,15 @@ void updateSensors() {
 // ------------ DETECTION HANDLER (CALLED BY WEBPAGE / YOLOv8 AI) ------------
 void applyDetection(bool helmet, bool force = false) {
   // If already in violation with 30s buzzer running, ignore repeated no-helmet frames
-  // (prevents the 30-second timer from restarting continuously on every camera frame)
   if (currentState == STATE_VIOLATION && !helmet) {
     return;
   }
 
-  // REQUIREMENT: Only sound violation buzzer IF vehicle detected at Entry level
-  // (Prevents camera from automatically beeping when nobody is at the entrance)
-  if (!helmet && !force) {
+  // STRICT FLOWCHART RULE: WITHOUT ENTRY IR SIGNAL, SYSTEM CANNOT DETECT HELMET!
+  // Helmet detection is ONLY accepted AFTER vehicle triggers Entry IR (STATE_ANALYZING / vehicleAtEntry)
+  if (!force) {
     if (currentState != STATE_ANALYZING && !vehicleAtEntry && !entryDetected) {
-      Serial.println("[Detection] Entry level clear (no vehicle) - auto-alarm suppressed");
+      Serial.println("[Detection Blocked]: Entry IR not triggered yet! Vehicle must arrive at Entry IR first.");
       return;
     }
   }

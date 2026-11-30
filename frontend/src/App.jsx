@@ -253,9 +253,9 @@ export default function App() {
   };
 
   const handleAiDetection = useCallback((isHelmetSafe) => {
-    // Only auto-trigger violation if vehicle is present at the entry gate
-    if (!isHelmetSafe && !deviceState.entry_ir && !deviceState.vehicle_at_entry) {
-      return; // Do not beep automatically when no vehicle is at entry
+    // STRICT RULE: Without Entry IR signal, camera CANNOT process helmet detection!
+    if (!deviceState.entry_ir && !deviceState.vehicle_at_entry) {
+      return; // Gate will not open and buzzer will not beep without Entry IR vehicle arrival
     }
     if (isHelmetSafe) {
       sendCommand('HELMET_APPROVED', { helmet: true });
@@ -380,7 +380,7 @@ export default function App() {
           <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
             <button
               onClick={() => {
-                sendCommand('HELMET_APPROVED', { helmet: true });
+                sendCommand('HELMET_APPROVED', { helmet: true, manual: true });
                 sendCommand('OPEN_GATE');
                 showToast('Helmet Approved: Gate Opening (Safe)', 'success');
               }}
