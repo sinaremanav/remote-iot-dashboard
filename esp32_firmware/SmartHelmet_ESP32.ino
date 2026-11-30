@@ -302,9 +302,8 @@ void updateSensors() {
     else if (now - gateOpenedTime > GATE_MAX_TIMEOUT_MS) {
       Serial.println("\n========================================================");
       Serial.println("[FLOWCHART TIMEOUT]: 10 SECONDS ELAPSED WITHOUT EXIT!");
-      Serial.println("ACTION: Warning Alert Beep & Auto-Closing Gate (Servo 0°)");
+      Serial.println("ACTION: Auto-Closing Gate (Servo 0°)");
       Serial.println("========================================================");
-      startTimedBuzzer(400); // 400ms warning beep
       currentState = STATE_CLOSING;
       setGate(false);
       resetSession();
@@ -328,12 +327,20 @@ void applyDetection(bool helmet, bool force = false) {
     }
   }
 
+  // Once helmet is approved and gate is OPEN or vehicle is passing,
+  // NEVER allow subsequent camera frames to trigger buzzer!
+  if (!helmet && !force && (gateOpen || currentState == STATE_OPENING || currentState == STATE_PASSING)) {
+    Serial.println("[Detection] Rider already approved & passing - ignoring false violation frame");
+    return;
+  }
+
   helmetResultReceived = true;
   helmetApproved = helmet;
 
   if (helmet) {
     // ---------------------------------------------------------
     // FLOWCHART: Helmet Detected (>= 80% Confidence) -> Open Gate (90°)
+    // NO BUZZER BEEP - Buzzer remains strictly OFF on valid helmet!
     // ---------------------------------------------------------
     currentState = STATE_OPENING;
     setBuzzer(false);
@@ -342,6 +349,7 @@ void applyDetection(bool helmet, bool force = false) {
     Serial.println("\n========================================================");
     Serial.println("[FLOWCHART RESULT]: HELMET DETECTED (CONFIDENCE >= 80%)");
     Serial.println("ACTION: Sending Approval -> OPENING GATE (Servo to 90°)");
+    Serial.println("ACTION: Buzzer stays OFF (No alarm on valid helmet)");
     Serial.println("========================================================");
     setGate(true); // Opens servo to 90° and starts 10s exit timer
   } else {

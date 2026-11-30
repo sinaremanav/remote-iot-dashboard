@@ -253,6 +253,10 @@ export default function App() {
   };
 
   const handleAiDetection = useCallback((isHelmetSafe) => {
+    // If gate is already open or vehicle is passing, rider is approved - never trigger buzzer!
+    if (!isHelmetSafe && (deviceState.gate_state === 'OPEN' || deviceState.waitingForExit)) {
+      return;
+    }
     // STRICT RULE: Without Entry IR signal, camera CANNOT process helmet detection!
     if (!deviceState.entry_ir && !deviceState.vehicle_at_entry) {
       return; // Gate will not open and buzzer will not beep without Entry IR vehicle arrival
@@ -263,7 +267,7 @@ export default function App() {
     } else {
       sendCommand('HELMET_DENIED', { helmet: false });
     }
-  }, [deviceState.entry_ir, deviceState.vehicle_at_entry, deviceState.ip_address]);
+  }, [deviceState.entry_ir, deviceState.vehicle_at_entry, deviceState.gate_state, deviceState.waitingForExit, deviceState.ip_address]);
 
   const renderSurveillanceSection = () => (
     <div className="space-y-4">
