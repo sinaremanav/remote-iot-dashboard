@@ -147,6 +147,9 @@ void sendText(const String& body, int code = 200) {
 // ------------ ACTUATOR HARDWARE DRIVERS ------------
 void setGate(bool open) {
   gateOpen = open;
+  if (!gateServo.attached()) {
+    gateServo.attach(PIN_SERVO, 500, 2400);
+  }
   gateServo.write(open ? GATE_OPEN_ANGLE : GATE_CLOSED_ANGLE);
   if (open) {
     gateOpenedTime = millis();
@@ -285,8 +288,8 @@ void updateSensors() {
   // FLOWCHART STEP 4: VEHICLE PASSING & EXIT IR MONITORING
   // -------------------------------------------------------------
   if (gateOpen && waitingForExit) {
-    // Check if vehicle has crossed Exit IR Sensor
-    if (exitDetected) {
+    // Check if vehicle has crossed Exit IR Sensor (with 1.2s grace period so servo can reach 90°)
+    if ((now - gateOpenedTime > 1200) && exitDetected) {
       Serial.println("\n========================================================");
       Serial.println("[FLOWCHART STEP 5]: EXIT IR TRIGGERED -> VEHICLE PASSED!");
       Serial.println("ACTION: Closing Gate (Servo to 0°) & Resetting Session");
@@ -327,13 +330,12 @@ void applyDetection(bool helmet) {
     currentState = STATE_OPENING;
     setBuzzer(false);
     buzzerTimed = false;
+    autoMode = true; // Ensure auto mode is active so exit sensor can close gate
     Serial.println("\n========================================================");
     Serial.println("[FLOWCHART RESULT]: HELMET DETECTED (CONFIDENCE >= 80%)");
     Serial.println("ACTION: Sending Approval -> OPENING GATE (Servo to 90°)");
     Serial.println("========================================================");
-    if (autoMode) {
-      setGate(true); // Opens servo to 90° and starts 10s exit timer
-    }
+    setGate(true); // Opens servo to 90° and starts 10s exit timer
   } else {
     // ---------------------------------------------------------
     // FLOWCHART: No Helmet Detected -> Buzzer Beeps 30s -> Gate Closed -> Auto-Reset

@@ -206,6 +206,7 @@ function publishMqttCommand(command, payload = {}) {
   else if (command === 'RESET_HELMET') controlMsg = 'auto';
   else if (command === 'HELMET_APPROVED' || (command === 'SET_HELMET_TEST' && payload?.helmet === true)) {
     detectionMsg = '1';
+    controlMsg = 'open'; // Also send open directly to guarantee gate opens
   } else if (command === 'HELMET_DENIED' || (command === 'SET_HELMET_TEST' && payload?.helmet === false)) {
     detectionMsg = '0';
   }

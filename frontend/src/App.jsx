@@ -253,8 +253,12 @@ export default function App() {
   };
 
   const handleAiDetection = useCallback((isHelmetSafe) => {
-    const cmd = isHelmetSafe ? 'HELMET_APPROVED' : 'HELMET_DENIED';
-    sendCommand(cmd, { helmet: isHelmetSafe });
+    if (isHelmetSafe) {
+      sendCommand('HELMET_APPROVED', { helmet: true });
+      sendCommand('OPEN_GATE');
+    } else {
+      sendCommand('HELMET_DENIED', { helmet: false });
+    }
   }, [deviceState.ip_address]);
 
   const renderSurveillanceSection = () => (
@@ -373,6 +377,7 @@ export default function App() {
             <button
               onClick={() => {
                 sendCommand('HELMET_APPROVED', { helmet: true });
+                sendCommand('OPEN_GATE');
                 showToast('Helmet Approved: Gate Opening (Safe)', 'success');
               }}
               className="w-full sm:w-auto px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 active:scale-95"
