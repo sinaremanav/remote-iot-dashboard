@@ -142,28 +142,11 @@ void setGate(bool open) {
   }
 }
 
+// ------------ DIGITAL BUZZER ACTUATOR CONTROL (GPIO 19) ------------
 void setBuzzer(bool on) {
   buzzerOn = on;
-  if (on) {
-    // Generate steady continuous 2.5 kHz hardware tone on Pin 19
-    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-      ledcAttach(PIN_BUZZER, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
-      ledcWrite(PIN_BUZZER, 128); // 50% duty cycle
-    #else
-      ledcAttachPin(PIN_BUZZER, BUZZER_PWM_CHANNEL);
-      ledcWrite(BUZZER_PWM_CHANNEL, 128);
-    #endif
-  } else {
-    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-      ledcWrite(PIN_BUZZER, 0);
-      ledcDetach(PIN_BUZZER);
-    #else
-      ledcWrite(BUZZER_PWM_CHANNEL, 0);
-      ledcDetachPin(PIN_BUZZER);
-    #endif
-    pinMode(PIN_BUZZER, OUTPUT);
-    digitalWrite(PIN_BUZZER, LOW);
-  }
+  pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
 }
 
 void setRedLed(bool on) {
@@ -630,13 +613,9 @@ void setup() {
   pinMode(PIN_EXIT_IR, INPUT_PULLUP);
   pinMode(PIN_LDR, INPUT);
 
-  // Initialize Buzzer on Pin 19 with LEDC PWM timer
-  #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-    // ESP32 Arduino Core v3.x uses ledcAttach directly
-  #else
-    ledcSetup(BUZZER_PWM_CHANNEL, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
-  #endif
+  // Initialize Digital Buzzer on Pin 19 (Continuous On/Off)
   pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, LOW);
   setBuzzer(false);
 
   digitalWrite(PIN_TRIG, LOW);

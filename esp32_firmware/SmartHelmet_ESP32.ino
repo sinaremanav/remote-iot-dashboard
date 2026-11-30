@@ -42,12 +42,7 @@ const char* TOPIC_DETECTION   = "smarthelmet/detection";
 #define PIN_TRIG        5    // Ultrasonic Trigger Pin
 #define PIN_ECHO        17   // Ultrasonic Echo Pin
 #define PIN_SERVO       18   // Model Barrier Gate Servo (0° to 90°)
-#define PIN_BUZZER      19   // Safety Warning Buzzer (LEDC PWM)
-
-// Buzzer PWM Configuration (Compatible with both Active and Passive Buzzers)
-#define BUZZER_PWM_CHANNEL  0
-#define BUZZER_PWM_FREQ     2500  // 2.5 kHz clear loud audible alert frequency
-#define BUZZER_PWM_RES      8     // 8-bit resolution (0-255)
+#define PIN_BUZZER      19   // Safety Warning Buzzer (Digital Output GPIO 19)
 
 // ------------ FLOWCHART TIMINGS & THRESHOLDS ------------
 #define IR_ACTIVE_LEVEL          LOW
@@ -168,27 +163,11 @@ void setGate(bool open) {
   }
 }
 
+// ------------ DIGITAL BUZZER ACTUATOR CONTROL (GPIO 19) ------------
 void setBuzzer(bool on) {
   buzzerOn = on;
-  if (on) {
-    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-      ledcAttach(PIN_BUZZER, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
-      ledcWrite(PIN_BUZZER, 128); // 50% duty cycle
-    #else
-      ledcAttachPin(PIN_BUZZER, BUZZER_PWM_CHANNEL);
-      ledcWrite(BUZZER_PWM_CHANNEL, 128);
-    #endif
-  } else {
-    #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-      ledcWrite(PIN_BUZZER, 0);
-      ledcDetach(PIN_BUZZER);
-    #else
-      ledcWrite(BUZZER_PWM_CHANNEL, 0);
-      ledcDetachPin(PIN_BUZZER);
-    #endif
-    pinMode(PIN_BUZZER, OUTPUT);
-    digitalWrite(PIN_BUZZER, LOW);
-  }
+  pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
 }
 
 // Start a non-blocking timed buzzer alert (e.g. 5000ms for violation, 400ms for timeout warning)
@@ -289,6 +268,17 @@ void updateSensors() {
   }
 
   // -------------------------------------------------------------
+  // FLOWCHART VIOLATION RECOVERY:
+  // If in violation (continuous buzzer) and vehicle clears entry checkpoint, reset and silence buzzer
+  // -------------------------------------------------------------
+  if (currentState == STATE_VIOLATION && !gateOpen) {
+    if (!entryDetected && (distanceCm < 0 || distanceCm > VEHICLE_DISTANCE_MAX + 15.0f)) {
+      Serial.println("[FLOWCHART]: Vehicle cleared checkpoint after violation -> Resetting to Ready & Turning Off Buzzer");
+      resetSession();
+    }
+  }
+
+  // -------------------------------------------------------------
   // FLOWCHART STEP 4: VEHICLE PASSING & EXIT IR MONITORING
   // -------------------------------------------------------------
   if (gateOpen && waitingForExit) {
@@ -337,17 +327,18 @@ void applyDetection(bool helmet) {
     }
   } else {
     // ---------------------------------------------------------
-    // FLOWCHART: No Helmet Detected -> Sound Buzzer Alert (5 sec) & Gate Remains Closed
+    // FLOWCHART: No Helmet Detected -> Continuous Buzzer Alert & Gate Remains Closed
     // ---------------------------------------------------------
     currentState = STATE_VIOLATION;
+    buzzerTimed = false; // Stay ON continuously until valid helmet is detected or session resets
     Serial.println("\n========================================================");
     Serial.println("[FLOWCHART RESULT]: VIOLATION - NO HELMET DETECTED!");
-    Serial.println("ACTION: SOUND BUZZER ALERT (5 SECONDS) | GATE REMAINS CLOSED");
+    Serial.println("ACTION: SOUND CONTINUOUS DIGITAL BUZZER ALERT | GATE REMAINS CLOSED");
     Serial.println("========================================================");
     if (autoMode) {
       if (gateOpen) setGate(false); // Ensure barrier remains strictly closed
     }
-    startTimedBuzzer(BUZZER_BEEP_DURATION_MS); // Beep for 5 seconds
+    setBuzzer(true); // Sound digital buzzer continuously
   }
 }
 
@@ -647,13 +638,9 @@ void setup() {
   pinMode(PIN_ENTRY_IR, INPUT_PULLUP);
   pinMode(PIN_EXIT_IR, INPUT_PULLUP);
 
-  // Initialize Buzzer on Pin 19 with LEDC PWM tone
-  #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-    // Core v3 uses ledcAttach directly
-  #else
-    ledcSetup(BUZZER_PWM_CHANNEL, BUZZER_PWM_FREQ, BUZZER_PWM_RES);
-  #endif
+  // Initialize Digital Buzzer on Pin 19 (Continuous On/Off)
   pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, LOW);
   setBuzzer(false);
 
   // Initialize Servo Gate on Pin 18 (0° Closed)
