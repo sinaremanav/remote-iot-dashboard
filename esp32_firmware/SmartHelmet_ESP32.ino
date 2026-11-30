@@ -313,11 +313,20 @@ void updateSensors() {
 }
 
 // ------------ DETECTION HANDLER (CALLED BY WEBPAGE / YOLOv8 AI) ------------
-void applyDetection(bool helmet) {
+void applyDetection(bool helmet, bool force = false) {
   // If already in violation with 30s buzzer running, ignore repeated no-helmet frames
   // (prevents the 30-second timer from restarting continuously on every camera frame)
   if (currentState == STATE_VIOLATION && !helmet) {
     return;
+  }
+
+  // REQUIREMENT: Only sound violation buzzer IF vehicle detected at Entry level
+  // (Prevents camera from automatically beeping when nobody is at the entrance)
+  if (!helmet && !force) {
+    if (currentState != STATE_ANALYZING && !vehicleAtEntry && !entryDetected) {
+      Serial.println("[Detection] Entry level clear (no vehicle) - auto-alarm suppressed");
+      return;
+    }
   }
 
   helmetResultReceived = true;
@@ -466,7 +475,8 @@ void handleDetection() {
     sendJson("{\"ok\":false,\"error\":\"helmet must be 1 or 0\"}", 400);
     return;
   }
-  applyDetection(v == "1");
+  bool force = server.hasArg("manual") || server.hasArg("force");
+  applyDetection(v == "1", force);
 
   if (mqttClient.connected()) {
     mqttClient.publish(TOPIC_STATUS, statusJson().c_str());
@@ -602,6 +612,8 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       applyDetection(true);
     } else if (lower == "0" || lower == "no_helmet" || lower == "false" || lower == "denied") {
       applyDetection(false);
+    } else if (lower == "manual_0" || lower == "force_0") {
+      applyDetection(false, true);
     }
   }
 

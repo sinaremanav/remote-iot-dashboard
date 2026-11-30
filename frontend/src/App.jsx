@@ -253,13 +253,17 @@ export default function App() {
   };
 
   const handleAiDetection = useCallback((isHelmetSafe) => {
+    // Only auto-trigger violation if vehicle is present at the entry gate
+    if (!isHelmetSafe && !deviceState.entry_ir && !deviceState.vehicle_at_entry) {
+      return; // Do not beep automatically when no vehicle is at entry
+    }
     if (isHelmetSafe) {
       sendCommand('HELMET_APPROVED', { helmet: true });
       sendCommand('OPEN_GATE');
     } else {
       sendCommand('HELMET_DENIED', { helmet: false });
     }
-  }, [deviceState.ip_address]);
+  }, [deviceState.entry_ir, deviceState.vehicle_at_entry, deviceState.ip_address]);
 
   const renderSurveillanceSection = () => (
     <div className="space-y-4">
@@ -387,7 +391,7 @@ export default function App() {
 
             <button
               onClick={() => {
-                sendCommand('HELMET_DENIED', { helmet: false });
+                sendCommand('HELMET_DENIED', { helmet: false, manual: true });
                 showToast('Access Denied: Violation Alert & Alarm Triggered', 'danger');
               }}
               className="w-full sm:w-auto px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm transition-all shadow-lg shadow-rose-600/20 flex items-center justify-center gap-2 active:scale-95"
