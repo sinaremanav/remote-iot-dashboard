@@ -311,6 +311,12 @@ void updateSensors() {
 
 // ------------ DETECTION HANDLER (CALLED BY WEBPAGE / YOLOv8 AI) ------------
 void applyDetection(bool helmet) {
+  // If already in violation with 30s buzzer running, ignore repeated no-helmet frames
+  // (prevents the 30-second timer from restarting continuously on every camera frame)
+  if (currentState == STATE_VIOLATION && !helmet) {
+    return;
+  }
+
   helmetResultReceived = true;
   helmetApproved = helmet;
 
@@ -335,13 +341,16 @@ void applyDetection(bool helmet) {
     // After 30 sec: checkBuzzerTimer() calls resetSession() automatically
     // ---------------------------------------------------------
     currentState = STATE_VIOLATION;
+    vehicleAtEntry = false;
     Serial.println("\n========================================================");
     Serial.println("[FLOWCHART RESULT]: NO HELMET DETECTED - VIOLATION!");
-    Serial.println("ACTION: Show 'Helmet Not Worn' | Gate CLOSED");
-    Serial.println("ACTION: Buzzer ON for 30 sec -> After 30s STOP -> Auto-Reset");
+    Serial.println("ACTION: Show 'Helmet Not Worn' on Dashboard | Gate CLOSED");
+    Serial.println("ACTION: Buzzer BEEPING for 30 Seconds -> Auto-Reset to Ready");
     Serial.println("========================================================");
-    if (autoMode && gateOpen) setGate(false); // Ensure gate stays closed
-    startTimedBuzzer(BUZZER_BEEP_DURATION_MS); // 30 sec timed buzzer -> auto-reset via checkBuzzerTimer()
+    if (autoMode && gateOpen) {
+      setGate(false); // Ensure gate stays strictly closed
+    }
+    startTimedBuzzer(BUZZER_BEEP_DURATION_MS); // 30 sec timed buzzer (30000 ms)
   }
 }
 
@@ -501,13 +510,36 @@ void handleControl() {
     Serial.println("[MODE]: RESUMED AUTOMATIC FLOWCHART MODE");
     sendJson("{\"ok\":true,\"message\":\"Resumed automatic flowchart mode\"}");
   } else if (path == "/buzzer/on") {
+    // Manual buzzer ON - works in any mode, disables autoMode so sensor loop won't silence it
+    autoMode = false;
     setBuzzer(true);
-    buzzerTimed = false;
+    buzzerTimed = false; // Manual control - no auto-timeout
+    Serial.println("[MANUAL]: Buzzer ON (Manual Override Active)");
     sendJson("{\"ok\":true,\"message\":\"Buzzer ON\"}");
   } else if (path == "/buzzer/off") {
+    // Manual buzzer OFF - always works, clears any timed buzzer too
     setBuzzer(false);
     buzzerTimed = false;
+    // If in violation state, also reset session so system returns to ready
+    if (currentState == STATE_VIOLATION) {
+      Serial.println("[MANUAL]: Buzzer OFF in VIOLATION - resetting to Ready");
+      resetSession();
+    }
+    Serial.println("[MANUAL]: Buzzer OFF");
     sendJson("{\"ok\":true,\"message\":\"Buzzer OFF\"}");
+  } else if (path == "/servo") {
+    // Direct servo angle control endpoint (used by remote dashboard SERVO_POS command)
+    if (server.hasArg("angle")) {
+      int angle = server.arg("angle").toInt();
+      angle = constrain(angle, 0, 180);
+      gateServo.write(angle);
+      gateOpen = (angle >= 45);
+      Serial.print("[SERVO]: Set to angle ");
+      Serial.println(angle);
+      sendJson("{\"ok\":true,\"message\":\"Servo angle set\",\"angle\":" + String(angle) + "}");
+    } else {
+      sendJson("{\"ok\":false,\"error\":\"angle parameter required\"}", 400);
+    }
   } else if (path == "/led/on" || path == "/led/off" || path == "/green/on" || path == "/green/off") {
     // LED connections removed from hardware setup - return friendly response
     sendJson("{\"ok\":true,\"message\":\"LED connections removed from hardware setup\"}");
@@ -553,11 +585,15 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       autoMode = true;
       resetSession();
     } else if (lower == "buzzer_on") {
+      autoMode = false;
       setBuzzer(true);
       buzzerTimed = false;
     } else if (lower == "buzzer_off") {
       setBuzzer(false);
       buzzerTimed = false;
+      if (currentState == STATE_VIOLATION) {
+        resetSession();
+      }
     }
   } else if (String(topic) == TOPIC_DETECTION) {
     if (lower == "1" || lower == "helmet" || lower == "true" || lower == "approved") {
@@ -647,28 +683,33 @@ void setup() {
   setBuzzer(false);
 
   // Initialize Servo Gate on Pin 18 (0° Closed)
+  ESP32PWM::allocateTimer(0);
+  ESP32PWM::allocateTimer(1);
+  ESP32PWM::allocateTimer(2);
+  ESP32PWM::allocateTimer(3);
   gateServo.setPeriodHertz(50);
   gateServo.attach(PIN_SERVO, 500, 2400);
   setGate(false);
 
   connectWiFi();
 
-  // Web server endpoints
+  // Web server endpoints (Accept HTTP_ANY for full CORS and cross-origin compatibility)
   server.on("/", HTTP_GET, handleRoot);
-  server.on("/api/status", HTTP_GET, handleStatus);
-  server.on("/api/detection", HTTP_GET, handleDetection);
+  server.on("/api/status", HTTP_ANY, handleStatus);
+  server.on("/api/detection", HTTP_ANY, handleDetection);
   server.on("/api/message", HTTP_ANY, handleMessage);
   server.on("/message", HTTP_ANY, handleMessage);
 
-  server.on("/open", HTTP_GET, handleControl);
-  server.on("/close", HTTP_GET, handleControl);
-  server.on("/auto", HTTP_GET, handleControl);
-  server.on("/buzzer/on", HTTP_GET, handleControl);
-  server.on("/buzzer/off", HTTP_GET, handleControl);
-  server.on("/led/on", HTTP_GET, handleControl);
-  server.on("/led/off", HTTP_GET, handleControl);
-  server.on("/green/on", HTTP_GET, handleControl);
-  server.on("/green/off", HTTP_GET, handleControl);
+  server.on("/open", HTTP_ANY, handleControl);
+  server.on("/close", HTTP_ANY, handleControl);
+  server.on("/auto", HTTP_ANY, handleControl);
+  server.on("/buzzer/on", HTTP_ANY, handleControl);
+  server.on("/buzzer/off", HTTP_ANY, handleControl);
+  server.on("/servo", HTTP_ANY, handleControl);
+  server.on("/led/on", HTTP_ANY, handleControl);
+  server.on("/led/off", HTTP_ANY, handleControl);
+  server.on("/green/on", HTTP_ANY, handleControl);
+  server.on("/green/off", HTTP_ANY, handleControl);
 
   server.onNotFound(handleNotFound);
   server.begin();

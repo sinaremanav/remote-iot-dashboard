@@ -254,24 +254,8 @@ export default function App() {
 
   const handleAiDetection = useCallback((isHelmetSafe) => {
     const cmd = isHelmetSafe ? 'HELMET_APPROVED' : 'HELMET_DENIED';
-    const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'https://remote-iot-dashboard.onrender.com';
-    setDeviceState(prev => ({
-      ...prev,
-      helmet_status: isHelmetSafe ? 'HELMET' : 'NO_HELMET',
-      gate_state: isHelmetSafe ? 'OPEN' : 'CLOSED',
-      green_led_state: isHelmetSafe,
-      red_led_state: !isHelmetSafe,
-      buzzer_state: !isHelmetSafe
-    }));
-    if (socket && socket.connected) {
-      socket.emit('dispatch_command', { command: cmd, payload: { helmet: isHelmetSafe } });
-    }
-    fetch(`${BACKEND_URL}/api/esp32/command`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: cmd, payload: { helmet: isHelmetSafe } })
-    }).catch(() => {});
-  }, []);
+    sendCommand(cmd, { helmet: isHelmetSafe });
+  }, [deviceState.ip_address]);
 
   const renderSurveillanceSection = () => (
     <div className="space-y-4">
