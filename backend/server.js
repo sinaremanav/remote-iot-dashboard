@@ -105,6 +105,122 @@ function setupSupabaseRealtime() {
 setupSupabaseRealtime();
 
 // ==========================================
+// 1.5 MQTT CLIENT FOR ESP32 COMMUNICATION
+// ==========================================
+const MQTT_BROKER = process.env.MQTT_BROKER || 'mqtt://broker.hivemq.com:1883';
+const TOPIC_CONTROL = 'smarthelmet/control';
+const TOPIC_STATUS = 'smarthelmet/status';
+const TOPIC_DETECTION = 'smarthelmet/detection';
+
+let mqttClient = null;
+
+try {
+  const mqtt = require('mqtt');
+  const clientId = 'RemoteIotDashboard_' + Math.random().toString(16).substring(2, 8);
+  console.log(`[MQTT] Connecting to HiveMQ broker: ${MQTT_BROKER} (Client: ${clientId})`);
+
+  mqttClient = mqtt.connect(MQTT_BROKER, {
+    clientId: clientId,
+    reconnectPeriod: 2500,
+    connectTimeout: 10000
+  });
+
+  mqttClient.on('connect', () => {
+    console.log(`[MQTT] Connected to broker successfully!`);
+    mqttClient.subscribe(TOPIC_STATUS, { qos: 0 }, (err) => {
+      if (!err) {
+        console.log(`[MQTT] Subscribed to ${TOPIC_STATUS}`);
+      } else {
+        console.error(`[MQTT] Subscription error:`, err.message);
+      }
+    });
+  });
+
+  mqttClient.on('message', async (topic, message) => {
+    if (topic === TOPIC_STATUS) {
+      try {
+        const raw = message.toString();
+        const status = JSON.parse(raw);
+        const now = new Date().toISOString();
+
+        latestDeviceState = {
+          ...latestDeviceState,
+          online: true,
+          last_seen: now,
+          ip_address: status.ip || latestDeviceState.ip_address,
+          gate_state: status.gateOpen ? 'OPEN' : 'CLOSED',
+          buzzer_state: !!status.buzzerOn,
+          auto_mode: status.autoMode ?? true,
+          distance_cm: (status.distanceCm !== null && status.distanceCm !== undefined && status.distanceCm !== 'null') ? parseFloat(status.distanceCm) : -1.0,
+          entry_ir: !!status.entryBlocked,
+          exit_ir: !!status.exitBlocked,
+          vehicle_at_entry: !!status.vehicleAtEntry,
+          helmet_status: status.detectionKnown ? (status.helmetDetected ? 'HELMET' : 'NO_HELMET') : 'WAITING'
+        };
+
+        // Broadcast to all web clients
+        io.emit('device_state_update', latestDeviceState);
+
+        // Async update Supabase state
+        supabase.from('device_state').upsert({
+          device_id: DEVICE_ID,
+          online: true,
+          ip_address: latestDeviceState.ip_address,
+          gate_state: latestDeviceState.gate_state,
+          buzzer_state: latestDeviceState.buzzer_state,
+          auto_mode: latestDeviceState.auto_mode,
+          distance_cm: latestDeviceState.distance_cm,
+          entry_ir: latestDeviceState.entry_ir,
+          exit_ir: latestDeviceState.exit_ir,
+          vehicle_at_entry: latestDeviceState.vehicle_at_entry,
+          helmet_status: latestDeviceState.helmet_status,
+          last_seen: now
+        }).then();
+      } catch (e) {
+        console.warn('[MQTT Parse Error]', e.message);
+      }
+    }
+  });
+
+  mqttClient.on('error', (err) => {
+    console.warn('[MQTT Client Error]', err.message);
+  });
+} catch (e) {
+  console.warn('[MQTT Init Warning]', e.message);
+}
+
+function publishMqttCommand(command, payload = {}) {
+  if (!mqttClient || !mqttClient.connected) {
+    console.warn('[MQTT] Client not connected, command queued for bridge:', command);
+    return;
+  }
+
+  let controlMsg = null;
+  let detectionMsg = null;
+
+  if (command === 'OPEN_GATE') controlMsg = 'open';
+  else if (command === 'CLOSE_GATE') controlMsg = 'close';
+  else if (command === 'SET_AUTO') controlMsg = 'auto';
+  else if (command === 'BUZZER_ON') controlMsg = 'buzzer_on';
+  else if (command === 'BUZZER_OFF') controlMsg = 'buzzer_off';
+  else if (command === 'RESET_HELMET') controlMsg = 'auto';
+  else if (command === 'HELMET_APPROVED' || (command === 'SET_HELMET_TEST' && payload?.helmet === true)) {
+    detectionMsg = '1';
+  } else if (command === 'HELMET_DENIED' || (command === 'SET_HELMET_TEST' && payload?.helmet === false)) {
+    detectionMsg = '0';
+  }
+
+  if (controlMsg) {
+    mqttClient.publish(TOPIC_CONTROL, controlMsg, { qos: 0 });
+    console.log(`[MQTT Dispatched] ${TOPIC_CONTROL} -> "${controlMsg}"`);
+  }
+  if (detectionMsg) {
+    mqttClient.publish(TOPIC_DETECTION, detectionMsg, { qos: 0 });
+    console.log(`[MQTT Dispatched] ${TOPIC_DETECTION} -> "${detectionMsg}"`);
+  }
+}
+
+// ==========================================
 // 2. SOCKET.IO CLIENT INTERACTIONS
 // ==========================================
 io.on('connection', (socket) => {
@@ -165,6 +281,9 @@ io.on('connection', (socket) => {
 
       // Broadcast command event to any listening workers/ESP32
       io.emit('command_queued', data);
+
+      // Publish directly to ESP32 over MQTT
+      publishMqttCommand(command, payload);
 
       if (typeof callback === 'function') {
         callback({ success: true, commandId: data.id });
@@ -246,6 +365,9 @@ app.post('/api/esp32/command', async (req, res) => {
     if (error) console.warn('[Supabase Command Insert Warning]', error.message);
 
     if (data) io.emit('command_queued', data);
+
+    // Publish directly to ESP32 over MQTT
+    publishMqttCommand(command, payload);
 
     res.json({ success: true, command, commandId: data?.id });
   } catch (err) {
