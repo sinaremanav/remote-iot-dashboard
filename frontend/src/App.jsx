@@ -378,7 +378,7 @@ export default function App() {
                 {deviceState.helmet_status === 'HELMET'
                   ? 'Rider wearing standard safety helmet. Barrier gate commanded to OPEN (90°), access authorized.'
                   : deviceState.helmet_status === 'NO_HELMET'
-                  ? 'Rider detected WITHOUT required helmet! Gate remains strictly CLOSED (0°), buzzer alarmed for 5s.'
+                  ? 'Rider detected WITHOUT required helmet! Gate remains strictly CLOSED (0°), buzzer alarmed for 30 sec then auto-resets.'
                   : 'Position motorcycle at entrance line. Video stream is analyzing for safety helmet compliance.'}
               </p>
             </div>
